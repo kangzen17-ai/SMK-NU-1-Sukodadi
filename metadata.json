@@ -1,0 +1,11 @@
+{
+  "name": "Absensi Wajah SMK NU 1 Sukodadi.",
+  "description": "Aplikasi Absensi Wajah Guru & Murid Terintegrasi WhatsApp Wali Murid untuk SMK NU 1 SUKODADI.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
