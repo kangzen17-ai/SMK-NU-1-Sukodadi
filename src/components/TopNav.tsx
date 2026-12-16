@@ -8,13 +8,14 @@ import {
   ScanFace,
   ShieldCheck,
 } from 'lucide-react';
-import { NavTab } from '../types';
+import { AuthUser, NavTab } from '../types';
 import { LiveClock } from './LiveClock';
 
 interface TopNavProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   isAdmin: boolean;
+  currentUser?: AuthUser | null;
   onOpenAdminLogin: () => void;
   onLogoutAdmin: () => void;
   schoolName: string;
@@ -32,10 +33,12 @@ export function TopNav({
   activeTab,
   onSelectTab,
   isAdmin,
+  currentUser,
   onOpenAdminLogin,
   onLogoutAdmin,
   schoolName,
 }: TopNavProps) {
+  const loggedIn = Boolean(currentUser || isAdmin);
   return (
     <>
       {/* Desktop & Tablet Top Bar (Strict 3-Zone Contract) */}
@@ -85,14 +88,18 @@ export function TopNav({
           {/* Zone 3: Live Clock + Primary Action */}
           <div className="flex items-center gap-3 shrink-0">
             <LiveClock variant="nav" />
-            {isAdmin ? (
+            {loggedIn ? (
               <button
                 type="button"
                 onClick={onLogoutAdmin}
                 className="btn-3d-amber px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>Keluar Admin</span>
+                <span>
+                  {currentUser
+                    ? `Keluar (${currentUser.role === 'ADMIN' ? 'Admin' : 'Guru'})`
+                    : 'Keluar Admin'}
+                </span>
               </button>
             ) : (
               <button
@@ -101,7 +108,7 @@ export function TopNav({
                 className="btn-3d-emerald px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
-                <span>Login Admin</span>
+                <span>Login Sistem</span>
               </button>
             )}
           </div>

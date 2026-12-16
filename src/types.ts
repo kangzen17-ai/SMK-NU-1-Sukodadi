@@ -4,6 +4,8 @@ export type DayOfWeek = 'Senin' | 'Selasa' | 'Rabu' | 'Kamis' | 'Jumat' | 'Sabtu
 export type PersonType = 'student' | 'teacher';
 export type FaceAngle = 'front' | 'left' | 'right';
 export type ScanType = 'Masuk' | 'Pulang' | 'Jam Pelajaran';
+export type RecordStatus = 'AKTIF' | 'NONAKTIF';
+export type UserRole = 'ADMIN' | 'GURU';
 
 export type AttendanceStatus =
   | 'Tepat Waktu'
@@ -35,6 +37,7 @@ export interface ClassHomeroom {
   major: MajorCode;
   grade: GradeLevel;
   waliKelas: string;
+  status?: RecordStatus;
 }
 
 export interface PeriodSlot {
@@ -47,7 +50,7 @@ export interface PeriodSlot {
 export interface FaceSample {
   angle: FaceAngle;
   descriptor: number[];
-  thumbnail: string; // base64 data URL
+  thumbnail: string; // base64 data URL (disimpan lokal perangkat, TIDAK dikirim ke Sheets)
   capturedAt: string;
 }
 
@@ -55,11 +58,15 @@ export interface Student {
   id: string;
   nis: string;
   name: string;
+  classId?: string;
   major: MajorCode;
   grade: GradeLevel;
   parentPhone: string;
   parentName?: string;
   faceSamples: FaceSample[];
+  biometricEnrolled?: boolean;
+  biometricSampleCount?: number;
+  status?: RecordStatus;
   createdAt: string;
 }
 
@@ -79,6 +86,9 @@ export interface Teacher {
   teachingHours: number[]; // 1..8
   scheduleEntries: TeacherScheduleEntry[];
   faceSamples: FaceSample[];
+  biometricEnrolled?: boolean;
+  biometricSampleCount?: number;
+  status?: RecordStatus;
   createdAt: string;
 }
 
@@ -162,10 +172,73 @@ export interface SchoolConfig {
     apiKey: string;
     lastSyncedAt?: string;
   };
-  adminCredentials: {
-    username: string;
-    password: string;
-  };
+}
+
+export interface AuthUser {
+  userId: string;
+  username: string;
+  fullName: string;
+  role: UserRole;
+  teacherId?: string;
+  status?: RecordStatus;
+  lastLogin?: string;
+  createdAt?: string;
+}
+
+export interface ActivityLog {
+  id: string;
+  timestamp: string;
+  userId: string;
+  username: string;
+  role: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  summary: string;
+  status: string;
+}
+
+export interface SecurityCheckItem {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface GitHubTableStatus {
+  table: string;
+  path: string;
+  exists: boolean;
+  rowCount: number;
+  sha?: string;
+}
+
+export interface GitHubRepoSummary {
+  fullName: string;
+  owner: string;
+  name: string;
+  private: boolean;
+  defaultBranch: string;
+  htmlUrl: string;
+}
+
+export interface GitHubDbStatus {
+  tokenConfigured: boolean;
+  oauthConfigured: boolean;
+  oauthConnected: boolean;
+  githubLogin?: string;
+  repoConfigured: boolean;
+  owner: string;
+  repo: string;
+  branch: string;
+  repoUrl?: string;
+  tablesReady: boolean;
+  tables: GitHubTableStatus[];
+  message?: string;
+}
+
+export interface DbFeedbackState {
+  state: 'idle' | 'loading' | 'success' | 'error';
+  message: string;
 }
 
 export interface AppData {
@@ -179,3 +252,4 @@ export interface AppData {
 
 export type NavTab = 'scanner' | 'dashboard' | 'schedule' | 'master' | 'admin';
 export type PeriodFilter = 'harian' | 'mingguan' | 'bulanan' | 'semester';
+

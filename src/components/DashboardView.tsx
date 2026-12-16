@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle,
   Download,
   Edit3,
   ExternalLink,
   GraduationCap,
+  Loader2,
   MessageCircle,
+  RefreshCw,
   Search,
   UserCheck,
   Users,
@@ -33,22 +36,39 @@ import { LiveClock } from './LiveClock';
 interface DashboardViewProps {
   data: AppData;
   isAdmin: boolean;
-  onUpdateWaliKelas: (classKey: string, waliName: string) => void;
-  onAddAttendance: (record: AttendanceRecord, waLog?: WhatsAppLog) => void;
+  isAuthenticated?: boolean;
+  onUpdateWaliKelas: (classKey: string, waliName: string) => Promise<void> | void;
+  onAddAttendance: (record: AttendanceRecord, waLog?: WhatsAppLog) => Promise<void> | void;
+  onQueryAttendance?: (filters: {
+    date?: string;
+    startDate?: string;
+    endDate?: string;
+    classKey?: string;
+    personId?: string;
+    personType?: string;
+  }) => Promise<AttendanceRecord[]>;
 }
 
 export function DashboardView({
   data,
   isAdmin,
+  isAuthenticated = false,
   onUpdateWaliKelas,
   onAddAttendance,
+  onQueryAttendance,
 }: DashboardViewProps) {
   const [audience, setAudience] = useState<'student' | 'teacher'>('student');
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>('harian');
   const [refDate, setRefDate] = useState<string>(getTodayDateStr());
   const [selectedMajor, setSelectedMajor] = useState<MajorCode | 'ALL'>('ALL');
   const [selectedGrade, setSelectedGrade] = useState<GradeLevel | 'ALL'>('ALL');
+  const [selectedStudentId, setSelectedStudentId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Remote query & DB feedback state
+  const [remoteAttendance, setRemoteAttendance] = useState<AttendanceRecord[] | null>(null);
+  const [dbBusy, setDbBusy] = useState(false);
+  const [dbNotice, setDbNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Inline Wali Kelas editing
   const [editingWaliKey, setEditingWaliKey] = useState<string | null>(null);
@@ -63,9 +83,16 @@ export function DashboardView({
     waLink?: string;
   } | null>(null);
 
+  const activeStudents = useMemo(
+    () => data.students.filter((s) => s.status !== 'NONAKTIF'),
+    [data.students]
+  );
+
+  const sourceAttendance = remoteAttendance ?? data.attendance;
+
   const { filtered: periodRecords, label: periodLabel } = useMemo(
-    () => filterRecordsByPeriod(data.attendance, periodFilter, refDate),
-    [data.attendance, periodFilter, refDate]
+    () => filterRecordsByPeriod(sourceAttendance, periodFilter, refDate),
+    [sourceAttendance, periodFilter, refDate]
   );
 
   const activeHomeroom = useMemo(() => {
@@ -81,6 +108,7 @@ export function DashboardView({
         if (audience === 'teacher') return true;
         if (selectedMajor !== 'ALL' && r.major !== selectedMajor) return false;
         if (selectedGrade !== 'ALL' && r.grade !== selectedGrade) return false;
+        if (selectedStudentId !== 'ALL' && r.personId !== selectedStudentId) return false;
         return true;
       })
       .filter((r) => {
@@ -94,7 +122,7 @@ export function DashboardView({
         );
       })
       .sort((a, b) => b.timestamp - a.timestamp);
-  }, [audience, periodRecords, searchQuery, selectedGrade, selectedMajor]);
+  }, [audience, periodRecords, searchQuery, selectedGrade, selectedMajor, selectedStudentId]);
 
   // Summary Stats
   const stats = useMemo(() => {
@@ -117,7 +145,7 @@ export function DashboardView({
   const majorBreakdown = useMemo(() => {
     const studentPeriod = periodRecords.filter((r) => r.personType === 'student');
     return MAJORS.map((m) => {
-      const mStudents = data.students.filter((s) => s.major === m.code);
+      const mStudents = activeStudents.filter((s) => s.major === m.code);
       const mLogs = studentPeriod.filter((r) => r.major === m.code);
       const hadirCount = mLogs.filter(
         (r) =>
@@ -134,16 +162,53 @@ export function DashboardView({
         pct,
       };
     });
-  }, [data.students, periodRecords]);
+  }, [activeStudents, periodRecords]);
 
   // Students eligible for manual status entry in current view
   const classStudents = useMemo(() => {
-    return data.students.filter((s) => {
+    return activeStudents.filter((s) => {
       if (selectedMajor !== 'ALL' && s.major !== selectedMajor) return false;
       if (selectedGrade !== 'ALL' && s.grade !== selectedGrade) return false;
       return true;
     });
-  }, [data.students, selectedGrade, selectedMajor]);
+  }, [activeStudents, selectedGrade, selectedMajor]);
+
+  const handleQueryRemoteHistory = async () => {
+    if (!onQueryAttendance || !isAuthenticated) {
+      setDbNotice({
+        type: 'err',
+        text: 'Silakan login terlebih dahulu untuk mengambil riwayat langsung dari Database GitHub.',
+      });
+      return;
+    }
+    setDbBusy(true);
+    setDbNotice(null);
+    try {
+      const classKey =
+        audience === 'student' && selectedMajor !== 'ALL' && selectedGrade !== 'ALL'
+          ? `${selectedMajor}-${selectedGrade}`
+          : undefined;
+      const rows = await onQueryAttendance({
+        date: periodFilter === 'harian' && refDate ? refDate : undefined,
+        classKey,
+        personId:
+          audience === 'student' && selectedStudentId !== 'ALL' ? selectedStudentId : undefined,
+        personType: audience,
+      });
+      setRemoteAttendance(rows);
+      setDbNotice({
+        type: 'ok',
+        text: `Berhasil memuat ${rows.length} baris riwayat dari tabel ABSENSI (GitHub).`,
+      });
+    } catch (err) {
+      setDbNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengambil riwayat dari Database GitHub.',
+      });
+    } finally {
+      setDbBusy(false);
+    }
+  };
 
   const handleDownloadPdf = () => {
     generateAttendancePdf({
@@ -160,46 +225,58 @@ export function DashboardView({
 
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const stu = data.students.find((s) => s.id === (manualStudentId || classStudents[0]?.id));
+    const stu = activeStudents.find((s) => s.id === (manualStudentId || classStudents[0]?.id));
     if (!stu) return;
 
-    const today = refDate || getTodayDateStr();
-    const time = getNowTimeStr();
-    const classKey = `${stu.major}-${stu.grade}`;
-    const homeroom = data.homerooms.find((h) => h.classKey === classKey);
+    setDbBusy(true);
+    setDbNotice(null);
+    try {
+      const today = refDate || getTodayDateStr();
+      const time = getNowTimeStr();
+      const classKey = `${stu.major}-${stu.grade}`;
+      const homeroom = data.homerooms.find((h) => h.classKey === classKey);
 
-    const record: AttendanceRecord = {
-      id: `att-man-${Date.now()}`,
-      personId: stu.id,
-      personType: 'student',
-      personName: stu.name,
-      identifier: stu.nis,
-      major: stu.major,
-      grade: stu.grade,
-      classKey,
-      date: today,
-      time,
-      timestamp: Date.now(),
-      scanType: 'Masuk',
-      status: manualStatus,
-      confidence: 100,
-      livenessPassed: true,
-      notes: manualNotes.trim() || `Dicatat manual (${manualStatus})`,
-    };
+      const record: AttendanceRecord = {
+        id: `att-man-${Date.now()}`,
+        personId: stu.id,
+        personType: 'student',
+        personName: stu.name,
+        identifier: stu.nis,
+        major: stu.major,
+        grade: stu.grade,
+        classKey,
+        date: today,
+        time,
+        timestamp: Date.now(),
+        scanType: 'Masuk',
+        status: manualStatus,
+        confidence: 100,
+        livenessPassed: true,
+        notes: manualNotes.trim() || `Dicatat manual (${manualStatus})`,
+      };
 
-    const waLog = await dispatchWhatsAppNotification(
-      stu,
-      record,
-      homeroom?.waliKelas || '-',
-      data.config
-    );
-    record.waStatus = waLog.status;
-    onAddAttendance(record, waLog);
-    setManualNotes('');
-    setManualFeedback({
-      text: `Status ${manualStatus} untuk ${stu.name} (${classKey}) berhasil disimpan. WA Wali: ${waLog.status}.`,
-      waLink: waLog.waLink,
-    });
+      const waLog = await dispatchWhatsAppNotification(
+        stu,
+        record,
+        homeroom?.waliKelas || '-',
+        data.config
+      );
+      record.waStatus = waLog.status;
+      await onAddAttendance(record, waLog);
+      setRemoteAttendance(null);
+      setManualNotes('');
+      setManualFeedback({
+        text: `Status ${manualStatus} untuk ${stu.name} (${classKey}) tersimpan ke Database GitHub. WA Wali: ${waLog.status}.`,
+        waLink: waLog.waLink,
+      });
+    } catch (err) {
+      setDbNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan presensi manual ke database.',
+      });
+    } finally {
+      setDbBusy(false);
+    }
   };
 
   return (
@@ -283,17 +360,81 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-slate-600">Tanggal:</span>
           <input
             type="date"
             aria-label="Tanggal Referensi Rekap"
             value={refDate}
-            onChange={(e) => setRefDate(e.target.value)}
+            onChange={(e) => {
+              setRefDate(e.target.value);
+              setRemoteAttendance(null);
+            }}
             className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold font-mono-num text-slate-800"
           />
+
+          {audience === 'student' && (
+            <select
+              aria-label="Filter Siswa"
+              value={selectedStudentId}
+              onChange={(e) => {
+                setSelectedStudentId(e.target.value);
+                setRemoteAttendance(null);
+              }}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 max-w-[200px]"
+            >
+              <option value="ALL">Semua Murid</option>
+              {classStudents.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.grade} {s.major})
+                </option>
+              ))}
+            </select>
+          )}
+
+          {onQueryAttendance && (
+            <button
+              type="button"
+              disabled={dbBusy || !isAuthenticated}
+              onClick={() => void handleQueryRemoteHistory()}
+              className="btn-3d-sapphire px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              {dbBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>{dbBusy ? 'Memuat...' : 'Muat Riwayat GitHub'}</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {dbNotice && (
+        <div
+          className={`rounded-xl px-4 py-2.5 border flex items-center justify-between gap-2 text-xs font-medium ${
+            dbNotice.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {dbNotice.type === 'ok' ? (
+              <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span>{dbNotice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDbNotice(null)}
+            className="text-xs font-bold underline cursor-pointer"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -451,13 +592,32 @@ export function DashboardView({
                       />
                       <button
                         type="button"
-                        onClick={() => {
-                          onUpdateWaliKelas(activeHomeroom.classKey, waliDraft.trim());
-                          setEditingWaliKey(null);
+                        disabled={dbBusy}
+                        onClick={async () => {
+                          setDbBusy(true);
+                          setDbNotice(null);
+                          try {
+                            await onUpdateWaliKelas(activeHomeroom.classKey, waliDraft.trim());
+                            setEditingWaliKey(null);
+                            setDbNotice({
+                              type: 'ok',
+                              text: `Wali kelas ${activeHomeroom.classKey} berhasil disimpan ke Database GitHub.`,
+                            });
+                          } catch (err) {
+                            setDbNotice({
+                              type: 'err',
+                              text:
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Gagal memperbarui wali kelas.',
+                            });
+                          } finally {
+                            setDbBusy(false);
+                          }
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                       >
-                        Simpan
+                        {dbBusy ? 'Menyimpan...' : 'Simpan'}
                       </button>
                     </div>
                   ) : (
@@ -696,11 +856,15 @@ export function DashboardView({
 
               <button
                 type="submit"
-                disabled={classStudents.length === 0}
-                className="btn-3d-sapphire w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                disabled={classStudents.length === 0 || dbBusy}
+                className="btn-3d-sapphire w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
-                <CheckCircle className="w-4 h-4" />
-                <span>Simpan & Siapkan WA Wali</span>
+                {dbBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle className="w-4 h-4" />
+                )}
+                <span>{dbBusy ? 'Menyimpan ke GitHub...' : 'Simpan & Siapkan WA Wali'}</span>
               </button>
             </form>
 

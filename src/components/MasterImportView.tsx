@@ -3,13 +3,17 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
+  Edit3,
   ExternalLink,
   FileSpreadsheet,
+  Loader2,
   MessageCircle,
+  Power,
+  RotateCcw,
   Search,
-  Trash2,
   Upload,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { GRADES, MAJORS } from '../data/defaults';
 import { AppData, GradeLevel, MajorCode, Student, Teacher } from '../types';
@@ -29,12 +33,16 @@ import { normalizeWaPhone } from '../utils/whatsapp';
 interface MasterImportViewProps {
   data: AppData;
   isAdmin: boolean;
-  onAddStudent: (s: Student) => void;
-  onDeleteStudent: (id: string) => void;
-  onBulkImportStudents: (list: Student[]) => void;
-  onAddTeacher: (t: Teacher) => void;
-  onDeleteTeacher: (id: string) => void;
-  onBulkImportTeachers: (list: Teacher[]) => void;
+  onAddStudent: (s: Student) => Promise<void> | void;
+  onUpdateStudent: (s: Student) => Promise<void> | void;
+  onDeactivateStudent: (id: string) => Promise<void> | void;
+  onReactivateStudent: (id: string) => Promise<void> | void;
+  onBulkImportStudents: (list: Student[]) => Promise<void> | void;
+  onAddTeacher: (t: Teacher) => Promise<void> | void;
+  onUpdateTeacher: (t: Teacher) => Promise<void> | void;
+  onDeactivateTeacher: (id: string) => Promise<void> | void;
+  onReactivateTeacher: (id: string) => Promise<void> | void;
+  onBulkImportTeachers: (list: Teacher[]) => Promise<void> | void;
   onMarkWaSent: (logId: string) => void;
   onRequireAdmin: () => void;
 }
@@ -43,10 +51,14 @@ export function MasterImportView({
   data,
   isAdmin,
   onAddStudent,
-  onDeleteStudent,
+  onUpdateStudent,
+  onDeactivateStudent,
+  onReactivateStudent,
   onBulkImportStudents,
   onAddTeacher,
-  onDeleteTeacher,
+  onUpdateTeacher,
+  onDeactivateTeacher,
+  onReactivateTeacher,
   onBulkImportTeachers,
   onMarkWaSent,
   onRequireAdmin,
@@ -54,15 +66,22 @@ export function MasterImportView({
   const [subTab, setSubTab] = useState<'students' | 'teachers' | 'import' | 'walogs'>('import');
   const [search, setSearch] = useState('');
   const [majorFilter, setMajorFilter] = useState<MajorCode | 'ALL'>('ALL');
+  const [showInactive, setShowInactive] = useState(false);
 
-  // Quick Add Student
+  const [dbBusy, setDbBusy] = useState(false);
+  const [dbFeedback, setDbFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Quick Add / Edit Student
+  const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
   const [newStuNis, setNewStuNis] = useState('');
   const [newStuName, setNewStuName] = useState('');
   const [newStuMajor, setNewStuMajor] = useState<MajorCode>('AK');
   const [newStuGrade, setNewStuGrade] = useState<GradeLevel>('X');
   const [newStuPhone, setNewStuPhone] = useState('');
+  const [newStuParentName, setNewStuParentName] = useState('');
 
-  // Quick Add Teacher
+  // Quick Add / Edit Teacher
+  const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null);
   const [newTchNuptk, setNewTchNuptk] = useState('');
   const [newTchName, setNewTchName] = useState('');
   const [newTchSubject, setNewTchSubject] = useState('');
@@ -91,6 +110,28 @@ export function MasterImportView({
   });
   const [importMessage, setImportMessage] = useState<string>('');
   const [importError, setImportError] = useState<string>('');
+
+  const homeroomMap = useMemo(() => {
+    const m = new Map<string, string>();
+    data.homerooms.forEach((h) => m.set(h.classKey, h.waliKelas));
+    return m;
+  }, [data.homerooms]);
+
+  const runDbTask = async (fn: () => Promise<void> | void, successText: string) => {
+    setDbBusy(true);
+    setDbFeedback(null);
+    try {
+      await fn();
+      setDbFeedback({ type: 'ok', text: successText });
+    } catch (err) {
+      setDbFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Operasi Database GitHub gagal.',
+      });
+    } finally {
+      setDbBusy(false);
+    }
+  };
 
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -121,38 +162,56 @@ export function MasterImportView({
     return mapRowsToTeachers(parsedSheet.rows, tchMapping, data.teachers);
   }, [data.students, data.teachers, importTarget, parsedSheet, stuMapping, tchMapping]);
 
-  const handleCommitImport = () => {
+  const handleCommitImport = async () => {
     if (!importPreview) return;
     if (!isAdmin) {
       onRequireAdmin();
       return;
     }
+    setImportError('');
+    setImportMessage('');
     if (importTarget === 'student') {
       const valid = importPreview.valid as Student[];
       if (valid.length === 0) {
         setImportError('Tidak ada baris valid untuk diimpor.');
         return;
       }
-      onBulkImportStudents(valid);
-      setImportMessage(
-        `Berhasil mengimpor ${valid.length} data murid baru (${importPreview.duplicates} duplikat dilewati, ${importPreview.invalidRows.length} baris tidak valid).`
-      );
+      setDbBusy(true);
+      try {
+        await onBulkImportStudents(valid);
+        setImportMessage(
+          `Berhasil mengimpor ${valid.length} data murid ke Database GitHub (${importPreview.duplicates} duplikat dilewati, ${importPreview.invalidRows.length} baris tidak valid).`
+        );
+        setParsedSheet(null);
+      } catch (err) {
+        setImportError(err instanceof Error ? err.message : 'Gagal mengimpor data murid.');
+      } finally {
+        setDbBusy(false);
+      }
     } else {
       const valid = importPreview.valid as Teacher[];
       if (valid.length === 0) {
         setImportError('Tidak ada baris valid untuk diimpor.');
         return;
       }
-      onBulkImportTeachers(valid);
-      setImportMessage(
-        `Berhasil mengimpor ${valid.length} data guru baru (${importPreview.duplicates} duplikat dilewati, ${importPreview.invalidRows.length} baris tidak valid).`
-      );
+      setDbBusy(true);
+      try {
+        await onBulkImportTeachers(valid);
+        setImportMessage(
+          `Berhasil mengimpor ${valid.length} data guru ke Database GitHub (${importPreview.duplicates} duplikat dilewati, ${importPreview.invalidRows.length} baris tidak valid).`
+        );
+        setParsedSheet(null);
+      } catch (err) {
+        setImportError(err instanceof Error ? err.message : 'Gagal mengimpor data guru.');
+      } finally {
+        setDbBusy(false);
+      }
     }
-    setParsedSheet(null);
   };
 
   const filteredStudents = useMemo(() => {
     return data.students
+      .filter((s) => (showInactive ? true : s.status !== 'NONAKTIF'))
       .filter((s) => (majorFilter === 'ALL' ? true : s.major === majorFilter))
       .filter((s) => {
         if (!search.trim()) return true;
@@ -163,65 +222,135 @@ export function MasterImportView({
           `${s.grade} ${s.major}`.toLowerCase().includes(q)
         );
       });
-  }, [data.students, majorFilter, search]);
+  }, [data.students, majorFilter, search, showInactive]);
 
   const filteredTeachers = useMemo(() => {
-    return data.teachers.filter((t) => {
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
-      return (
-        t.name.toLowerCase().includes(q) ||
-        t.nuptk.toLowerCase().includes(q) ||
-        t.subject.toLowerCase().includes(q)
-      );
-    });
-  }, [data.teachers, search]);
+    return data.teachers
+      .filter((t) => (showInactive ? true : t.status !== 'NONAKTIF'))
+      .filter((t) => {
+        if (!search.trim()) return true;
+        const q = search.toLowerCase();
+        return (
+          t.name.toLowerCase().includes(q) ||
+          t.nuptk.toLowerCase().includes(q) ||
+          t.subject.toLowerCase().includes(q)
+        );
+      });
+  }, [data.teachers, search, showInactive]);
 
-  const handleQuickAddStudent = (e: React.FormEvent) => {
+  const resetStudentForm = () => {
+    setEditingStudentId(null);
+    setNewStuNis('');
+    setNewStuName('');
+    setNewStuMajor('AK');
+    setNewStuGrade('X');
+    setNewStuPhone('');
+    setNewStuParentName('');
+  };
+
+  const resetTeacherForm = () => {
+    setEditingTeacherId(null);
+    setNewTchNuptk('');
+    setNewTchName('');
+    setNewTchSubject('');
+    setNewTchPhone('');
+  };
+
+  const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
       onRequireAdmin();
       return;
     }
     if (!newStuNis.trim() || !newStuName.trim()) return;
-    onAddStudent({
-      id: `stu-${Date.now()}`,
-      nis: newStuNis.trim(),
-      name: newStuName.trim(),
-      major: newStuMajor,
-      grade: newStuGrade,
-      parentPhone: normalizeWaPhone(newStuPhone) || '628000000000',
-      faceSamples: [],
-      createdAt: new Date().toISOString().slice(0, 10),
-    });
-    setNewStuNis('');
-    setNewStuName('');
-    setNewStuPhone('');
+
+    if (editingStudentId) {
+      const existing = data.students.find((s) => s.id === editingStudentId);
+      if (!existing) return;
+      const updated: Student = {
+        ...existing,
+        nis: newStuNis.trim(),
+        name: newStuName.trim(),
+        major: newStuMajor,
+        grade: newStuGrade,
+        classId: `${newStuMajor}-${newStuGrade}`,
+        parentPhone: normalizeWaPhone(newStuPhone) || existing.parentPhone || '628000000000',
+        parentName: newStuParentName.trim() || undefined,
+      };
+      await runDbTask(
+        () => onUpdateStudent(updated),
+        `Data murid "${updated.name}" berhasil diperbarui di Database GitHub.`
+      );
+      resetStudentForm();
+    } else {
+      const created: Student = {
+        id: `stu-${Date.now()}`,
+        nis: newStuNis.trim(),
+        name: newStuName.trim(),
+        classId: `${newStuMajor}-${newStuGrade}`,
+        major: newStuMajor,
+        grade: newStuGrade,
+        parentPhone: normalizeWaPhone(newStuPhone) || '628000000000',
+        parentName: newStuParentName.trim() || undefined,
+        faceSamples: [],
+        biometricEnrolled: false,
+        biometricSampleCount: 0,
+        status: 'AKTIF',
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
+      await runDbTask(
+        () => onAddStudent(created),
+        `Murid "${created.name}" berhasil ditambahkan ke Database GitHub.`
+      );
+      resetStudentForm();
+    }
   };
 
-  const handleQuickAddTeacher = (e: React.FormEvent) => {
+  const handleTeacherSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
       onRequireAdmin();
       return;
     }
     if (!newTchNuptk.trim() || !newTchName.trim()) return;
-    onAddTeacher({
-      id: `tch-${Date.now()}`,
-      nuptk: newTchNuptk.trim(),
-      name: newTchName.trim(),
-      subject: newTchSubject.trim() || 'Mata Pelajaran',
-      phone: normalizeWaPhone(newTchPhone) || undefined,
-      teachingDays: ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'],
-      teachingHours: [1, 2, 3, 4],
-      scheduleEntries: [],
-      faceSamples: [],
-      createdAt: new Date().toISOString().slice(0, 10),
-    });
-    setNewTchNuptk('');
-    setNewTchName('');
-    setNewTchSubject('');
-    setNewTchPhone('');
+
+    if (editingTeacherId) {
+      const existing = data.teachers.find((t) => t.id === editingTeacherId);
+      if (!existing) return;
+      const updated: Teacher = {
+        ...existing,
+        nuptk: newTchNuptk.trim(),
+        name: newTchName.trim(),
+        subject: newTchSubject.trim() || existing.subject,
+        phone: normalizeWaPhone(newTchPhone) || undefined,
+      };
+      await runDbTask(
+        () => onUpdateTeacher(updated),
+        `Data guru "${updated.name}" berhasil diperbarui di Database GitHub.`
+      );
+      resetTeacherForm();
+    } else {
+      const created: Teacher = {
+        id: `tch-${Date.now()}`,
+        nuptk: newTchNuptk.trim(),
+        name: newTchName.trim(),
+        subject: newTchSubject.trim() || 'Mata Pelajaran',
+        phone: normalizeWaPhone(newTchPhone) || undefined,
+        teachingDays: ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'],
+        teachingHours: [1, 2, 3, 4],
+        scheduleEntries: [],
+        faceSamples: [],
+        biometricEnrolled: false,
+        biometricSampleCount: 0,
+        status: 'AKTIF',
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
+      await runDbTask(
+        () => onAddTeacher(created),
+        `Guru "${created.name}" berhasil ditambahkan ke Database GitHub.`
+      );
+      resetTeacherForm();
+    }
   };
 
   return (
@@ -235,33 +364,86 @@ export function MasterImportView({
             Data Master, Impor Excel Bebas Format & Log WhatsApp
           </h1>
           <p className="text-xs sm:text-sm text-white/90">
-            Kelola data Murid (AK, MP, TEI, TSM), data Guru, impor file Excel dengan pemetaan kolom, dan pantau log WA Wali Murid.
+            Kelola data Murid (AK, MP, TEI, TSM) terhubung ke Kelas, data Guru, impor file Excel, dan pantau log WA Wali Murid.
           </p>
         </div>
       </div>
 
-      <div className="card-3d rounded-2xl p-2.5 flex flex-wrap items-center gap-1.5">
-        {(
-          [
-            { id: 'import', label: 'Impor Excel Bebas Format' },
-            { id: 'students', label: `Data Murid (${data.students.length})` },
-            { id: 'teachers', label: `Data Guru (${data.teachers.length})` },
-            { id: 'walogs', label: `Log WA (${data.waLogs.length})` },
-          ] as const
-        ).map((t) => (
+      {dbBusy && (
+        <div className="rounded-xl bg-sky-50 border border-sky-200 px-4 py-3 text-xs font-semibold text-sky-900 flex items-center gap-2">
+          <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
+          <span>Menyinkronkan perubahan ke Database GitHub...</span>
+        </div>
+      )}
+
+      {dbFeedback && (
+        <div
+          className={`rounded-xl px-4 py-3 border text-xs font-semibold flex items-center justify-between gap-2 ${
+            dbFeedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {dbFeedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span>{dbFeedback.text}</span>
+          </div>
           <button
-            key={t.id}
             type="button"
-            onClick={() => setSubTab(t.id)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-              subTab === t.id
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-            }`}
+            onClick={() => setDbFeedback(null)}
+            className="text-xs font-bold underline cursor-pointer"
           >
-            {t.label}
+            Tutup
           </button>
-        ))}
+        </div>
+      )}
+
+      <div className="card-3d rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'import', label: 'Impor Excel Bebas Format' },
+              {
+                id: 'students',
+                label: `Data Murid (${data.students.filter((s) => s.status !== 'NONAKTIF').length})`,
+              },
+              {
+                id: 'teachers',
+                label: `Data Guru (${data.teachers.filter((t) => t.status !== 'NONAKTIF').length})`,
+              },
+              { id: 'walogs', label: `Log WA (${data.waLogs.length})` },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                subTab === t.id
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {(subTab === 'students' || subTab === 'teachers') && (
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-600 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showInactive}
+              onChange={(e) => setShowInactive(e.target.checked)}
+              className="accent-emerald-600 w-3.5 h-3.5"
+            />
+            <span>Tampilkan Nonaktif</span>
+          </label>
+        )}
       </div>
 
       {/* TAB 1: FLEXIBLE EXCEL IMPORTER */}
@@ -277,7 +459,7 @@ export function MasterImportView({
                   Impor Excel (.xlsx, .xls, .csv) dengan Pemetaan Kolom Otomatis & Manual
                 </h2>
                 <p className="text-xs text-slate-600 max-w-2xl">
-                  Nama kolom maupun urutan kolom bebas (contoh: "Nama Siswa", "Rombel", "Jurusan", "HP Ortu"). Anda dapat meninjau pratinjau data dan deteksi duplikat sebelum menyimpan.
+                  Nama kolom maupun urutan kolom bebas (contoh: &quot;Nama Siswa&quot;, &quot;Rombel&quot;, &quot;Jurusan&quot;, &quot;HP Ortu&quot;). Anda dapat meninjau pratinjau data dan deteksi duplikat sebelum menyimpan ke Database GitHub.
                 </p>
               </div>
             </div>
@@ -376,7 +558,6 @@ export function MasterImportView({
                 </div>
               </div>
 
-              {/* Column Mapper */}
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
                 <div className="text-xs font-bold text-slate-800">
                   Pemetaan Kolom (Sesuaikan jika otomatis belum tepat)
@@ -451,7 +632,6 @@ export function MasterImportView({
                 )}
               </div>
 
-              {/* Preview Table */}
               <div className="overflow-x-auto rounded-xl border border-slate-200 max-h-64">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
@@ -514,10 +694,11 @@ export function MasterImportView({
                 </button>
                 <button
                   type="button"
-                  onClick={handleCommitImport}
-                  className="btn-3d-emerald px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
+                  disabled={dbBusy}
+                  onClick={() => void handleCommitImport()}
+                  className="btn-3d-emerald px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-60"
                 >
-                  <CheckCircle2 className="w-4 h-4" />
+                  {dbBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                   <span>Impor {importPreview.valid.length} Data Valid Sekarang</span>
                 </button>
               </div>
@@ -576,10 +757,10 @@ export function MasterImportView({
                   <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
                     <th className="py-2.5 px-3 font-bold">NIS</th>
                     <th className="py-2.5 px-3 font-bold">Nama Murid</th>
-                    <th className="py-2.5 px-3 font-bold">Kelas</th>
+                    <th className="py-2.5 px-3 font-bold">Kelas & Wali</th>
                     <th className="py-2.5 px-3 font-bold">WA Wali Murid</th>
                     <th className="py-2.5 px-3 font-bold">Biometrik</th>
-                    {isAdmin && <th className="py-2.5 px-3 font-bold text-right">Hapus</th>}
+                    {isAdmin && <th className="py-2.5 px-3 font-bold text-right">Aksi</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -590,49 +771,122 @@ export function MasterImportView({
                       </td>
                     </tr>
                   ) : (
-                    filteredStudents.map((s) => (
-                      <tr key={s.id} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-mono-num">{s.nis}</td>
-                        <td className="py-2.5 px-3 font-bold text-slate-900">{s.name}</td>
-                        <td className="py-2.5 px-3 font-semibold">
-                          {s.grade} {s.major}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono-num">+{s.parentPhone}</td>
-                        <td className="py-2.5 px-3">
-                          <span
-                            className={`font-bold ${
-                              s.faceSamples.length > 0 ? 'text-emerald-700' : 'text-slate-400'
-                            }`}
-                          >
-                            {s.faceSamples.length > 0
-                              ? `${s.faceSamples.length} Sudut`
-                              : 'Belum Rekam'}
-                          </span>
-                        </td>
-                        {isAdmin && (
-                          <td className="py-2.5 px-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => onDeleteStudent(s.id)}
-                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              title="Hapus murid"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                    filteredStudents.map((s) => {
+                      const classKey = s.classId || `${s.major}-${s.grade}`;
+                      const wali = homeroomMap.get(classKey);
+                      const isInactive = s.status === 'NONAKTIF';
+                      const sampleCount = s.faceSamples.length || s.biometricSampleCount || 0;
+                      return (
+                        <tr key={s.id} className={`hover:bg-slate-50 ${isInactive ? 'opacity-60 bg-slate-50' : ''}`}>
+                          <td className="py-2.5 px-3 font-mono-num">{s.nis}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-slate-900">{s.name}</div>
+                            {isInactive && (
+                              <span className="text-[10px] font-bold text-rose-700">NONAKTIF</span>
+                            )}
                           </td>
-                        )}
-                      </tr>
-                    ))
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold">
+                              {s.grade} {s.major}
+                            </div>
+                            {wali && (
+                              <div className="text-[11px] text-slate-500 truncate max-w-[140px]">
+                                Wali: {wali}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono-num">+{s.parentPhone}</td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`font-bold ${
+                                sampleCount > 0 || s.biometricEnrolled
+                                  ? 'text-emerald-700'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {sampleCount > 0
+                                ? `${sampleCount} Sudut`
+                                : s.biometricEnrolled
+                                  ? 'Terdaftar (Perangkat Lain)'
+                                  : 'Belum Rekam'}
+                            </span>
+                          </td>
+                          {isAdmin && (
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingStudentId(s.id);
+                                  setNewStuNis(s.nis);
+                                  setNewStuName(s.name);
+                                  setNewStuMajor(s.major);
+                                  setNewStuGrade(s.grade);
+                                  setNewStuPhone(s.parentPhone);
+                                  setNewStuParentName(s.parentName || '');
+                                }}
+                                className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-50 cursor-pointer"
+                                title="Perbarui data murid"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              {isInactive ? (
+                                <button
+                                  type="button"
+                                  disabled={dbBusy}
+                                  onClick={() =>
+                                    void runDbTask(
+                                      () => onReactivateStudent(s.id),
+                                      `Murid "${s.name}" diaktifkan kembali.`
+                                    )
+                                  }
+                                  className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 cursor-pointer"
+                                  title="Aktifkan kembali murid"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={dbBusy}
+                                  onClick={() =>
+                                    void runDbTask(
+                                      () => onDeactivateStudent(s.id),
+                                      `Murid "${s.name}" berhasil dinonaktifkan.`
+                                    )
+                                  }
+                                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Nonaktifkan murid"
+                                >
+                                  <Power className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
           </div>
 
-          <form onSubmit={handleQuickAddStudent} className="lg:col-span-4 card-3d rounded-2xl p-5 space-y-3">
-            <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
-              <UserPlus className="w-4 h-4 text-emerald-600" />
-              <span>Tambah Murid Baru</span>
+          <form onSubmit={(e) => void handleStudentSubmit(e)} className="lg:col-span-4 card-3d rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
+                <UserPlus className="w-4 h-4 text-emerald-600" />
+                <span>{editingStudentId ? 'Perbarui Data Murid' : 'Tambah Murid Baru'}</span>
+              </div>
+              {editingStudentId && (
+                <button
+                  type="button"
+                  onClick={resetStudentForm}
+                  className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                  title="Batal edit"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
             <input
               type="text"
@@ -682,11 +936,19 @@ export function MasterImportView({
               className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
               required
             />
+            <input
+              type="text"
+              value={newStuParentName}
+              onChange={(e) => setNewStuParentName(e.target.value)}
+              placeholder="Nama Wali Murid (opsional)"
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+            />
             <button
               type="submit"
-              className="btn-3d-emerald w-full py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+              disabled={dbBusy}
+              className="btn-3d-emerald w-full py-2.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-60"
             >
-              Simpan Data Murid
+              {editingStudentId ? 'Simpan Perubahan Murid' : 'Simpan Data Murid'}
             </button>
           </form>
         </div>
@@ -719,7 +981,7 @@ export function MasterImportView({
                     <th className="py-2.5 px-3 font-bold">Mata Pelajaran</th>
                     <th className="py-2.5 px-3 font-bold">Hari & Jam Ke</th>
                     <th className="py-2.5 px-3 font-bold">Biometrik</th>
-                    {isAdmin && <th className="py-2.5 px-3 font-bold text-right">Hapus</th>}
+                    {isAdmin && <th className="py-2.5 px-3 font-bold text-right">Aksi</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -730,54 +992,116 @@ export function MasterImportView({
                       </td>
                     </tr>
                   ) : (
-                    filteredTeachers.map((t) => (
-                      <tr key={t.id} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-mono-num">{t.nuptk}</td>
-                        <td className="py-2.5 px-3 font-bold text-slate-900">{t.name}</td>
-                        <td className="py-2.5 px-3">{t.subject}</td>
-                        <td className="py-2.5 px-3">
-                          <div className="font-semibold text-slate-800">
-                            {t.teachingDays.join(', ')}
-                          </div>
-                          <div className="text-[11px] font-mono-num text-slate-500">
-                            Jam ke: {t.teachingHours.join(', ')}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <span
-                            className={`font-bold ${
-                              t.faceSamples.length > 0 ? 'text-emerald-700' : 'text-slate-400'
-                            }`}
-                          >
-                            {t.faceSamples.length > 0
-                              ? `${t.faceSamples.length} Sudut`
-                              : 'Belum Rekam'}
-                          </span>
-                        </td>
-                        {isAdmin && (
-                          <td className="py-2.5 px-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => onDeleteTeacher(t.id)}
-                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              title="Hapus guru"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                    filteredTeachers.map((t) => {
+                      const isInactive = t.status === 'NONAKTIF';
+                      const sampleCount = t.faceSamples.length || t.biometricSampleCount || 0;
+                      return (
+                        <tr key={t.id} className={`hover:bg-slate-50 ${isInactive ? 'opacity-60 bg-slate-50' : ''}`}>
+                          <td className="py-2.5 px-3 font-mono-num">{t.nuptk}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-slate-900">{t.name}</div>
+                            {isInactive && (
+                              <span className="text-[10px] font-bold text-rose-700">NONAKTIF</span>
+                            )}
                           </td>
-                        )}
-                      </tr>
-                    ))
+                          <td className="py-2.5 px-3">{t.subject}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-slate-800">
+                              {t.teachingDays.join(', ')}
+                            </div>
+                            <div className="text-[11px] font-mono-num text-slate-500">
+                              Jam ke: {t.teachingHours.join(', ')}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`font-bold ${
+                                sampleCount > 0 || t.biometricEnrolled
+                                  ? 'text-emerald-700'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {sampleCount > 0
+                                ? `${sampleCount} Sudut`
+                                : t.biometricEnrolled
+                                  ? 'Terdaftar (Perangkat Lain)'
+                                  : 'Belum Rekam'}
+                            </span>
+                          </td>
+                          {isAdmin && (
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingTeacherId(t.id);
+                                  setNewTchNuptk(t.nuptk);
+                                  setNewTchName(t.name);
+                                  setNewTchSubject(t.subject);
+                                  setNewTchPhone(t.phone || '');
+                                }}
+                                className="p-1.5 rounded-lg text-sky-600 hover:bg-sky-50 cursor-pointer"
+                                title="Perbarui data guru"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              {isInactive ? (
+                                <button
+                                  type="button"
+                                  disabled={dbBusy}
+                                  onClick={() =>
+                                    void runDbTask(
+                                      () => onReactivateTeacher(t.id),
+                                      `Guru "${t.name}" diaktifkan kembali.`
+                                    )
+                                  }
+                                  className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 cursor-pointer"
+                                  title="Aktifkan kembali guru"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={dbBusy}
+                                  onClick={() =>
+                                    void runDbTask(
+                                      () => onDeactivateTeacher(t.id),
+                                      `Guru "${t.name}" berhasil dinonaktifkan.`
+                                    )
+                                  }
+                                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Nonaktifkan guru"
+                                >
+                                  <Power className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
           </div>
 
-          <form onSubmit={handleQuickAddTeacher} className="lg:col-span-4 card-3d rounded-2xl p-5 space-y-3">
-            <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
-              <UserPlus className="w-4 h-4 text-sky-600" />
-              <span>Tambah Guru Baru</span>
+          <form onSubmit={(e) => void handleTeacherSubmit(e)} className="lg:col-span-4 card-3d rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
+                <UserPlus className="w-4 h-4 text-sky-600" />
+                <span>{editingTeacherId ? 'Perbarui Data Guru' : 'Tambah Guru Baru'}</span>
+              </div>
+              {editingTeacherId && (
+                <button
+                  type="button"
+                  onClick={resetTeacherForm}
+                  className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                  title="Batal edit"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
             <input
               type="text"
@@ -812,9 +1136,10 @@ export function MasterImportView({
             />
             <button
               type="submit"
-              className="btn-3d-sapphire w-full py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+              disabled={dbBusy}
+              className="btn-3d-sapphire w-full py-2.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-60"
             >
-              Simpan Data Guru
+              {editingTeacherId ? 'Simpan Perubahan Guru' : 'Simpan Data Guru'}
             </button>
           </form>
         </div>

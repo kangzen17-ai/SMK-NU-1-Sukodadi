@@ -7,6 +7,7 @@ import {
   Clock,
   ExternalLink,
   KeyRound,
+  Loader2,
   Lock,
   MapPin,
   MessageCircle,
@@ -74,9 +75,12 @@ import { LiveClock } from './LiveClock';
 interface FaceScannerViewProps {
   data: AppData;
   isAdmin: boolean;
-  onAddAttendance: (record: AttendanceRecord, waLog?: WhatsAppLog) => void;
-  onSaveStudentFace: (student: Student, isNew: boolean) => void;
-  onSaveTeacherFace: (teacher: Teacher, isNew: boolean) => void;
+  isAuthenticated?: boolean;
+  securityVerified?: boolean;
+  onRequireLogin?: () => void;
+  onAddAttendance: (record: AttendanceRecord, waLog?: WhatsAppLog) => Promise<void> | void;
+  onSaveStudentFace: (student: Student, isNew: boolean) => Promise<void> | void;
+  onSaveTeacherFace: (teacher: Teacher, isNew: boolean) => Promise<void> | void;
   onToggleAdminOverride: (val: boolean) => void;
 }
 
@@ -89,6 +93,9 @@ const ANGLE_META: Array<{ id: FaceAngle; label: string; hint: string }> = [
 export function FaceScannerView({
   data,
   isAdmin,
+  isAuthenticated = false,
+  securityVerified = true,
+  onRequireLogin,
   onAddAttendance,
   onSaveStudentFace,
   onSaveTeacherFace,
@@ -134,11 +141,13 @@ export function FaceScannerView({
     type: 'success' | 'warning' | 'error';
     text: string;
   } | null>(null);
+  const [savingDb, setSavingDb] = useState(false);
   const [autoScanEnabled, setAutoScanEnabled] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const soundEnabledRef = useRef(true);
   const lastAutoScanRef = useRef<{ personId: string; at: number } | null>(null);
   const lastGeoRejectAtRef = useRef<number>(0);
+  const lastAuthRejectAtRef = useRef<number>(0);
 
   // School GPS Geofence States
   const [geoState, setGeoState] = useState<GeoState>({
@@ -186,24 +195,33 @@ export function FaceScannerView({
   const [capturedSamples, setCapturedSamples] = useState<Partial<Record<FaceAngle, FaceSample>>>({});
   const [activeAngle, setActiveAngle] = useState<FaceAngle>('front');
 
+  const activeStudents = useMemo(
+    () => data.students.filter((s) => s.status !== 'NONAKTIF'),
+    [data.students]
+  );
+  const activeTeachers = useMemo(
+    () => data.teachers.filter((t) => t.status !== 'NONAKTIF'),
+    [data.teachers]
+  );
+
   const registeredCount = useMemo(() => {
-    const sCount = data.students.filter((s) => s.faceSamples.length > 0).length;
-    const tCount = data.teachers.filter((t) => t.faceSamples.length > 0).length;
+    const sCount = activeStudents.filter((s) => s.faceSamples.length > 0).length;
+    const tCount = activeTeachers.filter((t) => t.faceSamples.length > 0).length;
     return { students: sCount, teachers: tCount, total: sCount + tCount };
-  }, [data.students, data.teachers]);
+  }, [activeStudents, activeTeachers]);
 
   // Sync selected person defaults when switching type/existing
   useEffect(() => {
     if (regPersonType === 'student') {
-      if (!data.students.some((s) => s.id === selectedPersonId)) {
-        setSelectedPersonId(data.students[0]?.id ?? '');
+      if (!activeStudents.some((s) => s.id === selectedPersonId)) {
+        setSelectedPersonId(activeStudents[0]?.id ?? '');
       }
     } else {
-      if (!data.teachers.some((t) => t.id === selectedPersonId)) {
-        setSelectedPersonId(data.teachers[0]?.id ?? '');
+      if (!activeTeachers.some((t) => t.id === selectedPersonId)) {
+        setSelectedPersonId(activeTeachers[0]?.id ?? '');
       }
     }
-  }, [regPersonType, data.students, data.teachers, selectedPersonId]);
+  }, [regPersonType, activeStudents, activeTeachers, selectedPersonId]);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -346,6 +364,15 @@ export function FaceScannerView({
   const recordAttendanceForMatch = useCallback(
     async (match: FaceMatchResult, source: HTMLVideoElement | HTMLImageElement, box: FrameQuality['box']) => {
       if (!match.matched || !match.personId || !match.personType) return;
+      if (!isAuthenticated) {
+        setFeedbackBanner({
+          type: 'error',
+          text: 'Silakan login Admin atau Guru terlebih dahulu agar hasil scan presensi tersimpan ke Database GitHub.',
+        });
+        if (soundEnabledRef.current) playScanErrorSound();
+        onRequireLogin?.();
+        return;
+      }
       if (!locationGate.allowed) {
         setFeedbackBanner({
           type: 'error',
@@ -360,116 +387,132 @@ export function FaceScannerView({
       const dayName = getIndonesianDay(new Date());
       const thumb = captureCroppedThumbnail(source, box);
 
-      if (match.personType === 'student') {
-        const student = data.students.find((s) => s.id === match.personId);
-        if (!student) return;
-        const status = evaluateAttendanceStatus(scanType, timeNow, data.config);
-        const classKey = `${student.major}-${student.grade}`;
-        const homeroom = data.homerooms.find((h) => h.classKey === classKey);
+      setSavingDb(true);
+      try {
+        if (match.personType === 'student') {
+          const student = activeStudents.find((s) => s.id === match.personId);
+          if (!student) return;
+          const status = evaluateAttendanceStatus(scanType, timeNow, data.config);
+          const classKey = `${student.major}-${student.grade}`;
+          const homeroom = data.homerooms.find((h) => h.classKey === classKey);
 
-        const record: AttendanceRecord = {
-          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          personId: student.id,
-          personType: 'student',
-          personName: student.name,
-          identifier: student.nis,
-          major: student.major,
-          grade: student.grade,
-          classKey,
-          date: today,
-          time: timeNow,
-          timestamp: Date.now(),
-          scanType,
-          status,
-          confidence: match.confidence,
-          livenessPassed: true,
-          periodNumber: scanType === 'Jam Pelajaran' ? selectedPeriod : undefined,
-          locationVerified: locationGate.status === 'inside',
-          locationDistanceMeters: locationGate.distanceMeters ?? undefined,
-          locationAccuracyMeters: locationGate.accuracyMeters ?? undefined,
-        };
+          const record: AttendanceRecord = {
+            id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            personId: student.id,
+            personType: 'student',
+            personName: student.name,
+            identifier: student.nis,
+            major: student.major,
+            grade: student.grade,
+            classKey,
+            date: today,
+            time: timeNow,
+            timestamp: Date.now(),
+            scanType,
+            status,
+            confidence: match.confidence,
+            livenessPassed: true,
+            periodNumber: scanType === 'Jam Pelajaran' ? selectedPeriod : undefined,
+            locationVerified: locationGate.status === 'inside',
+            locationDistanceMeters: locationGate.distanceMeters ?? undefined,
+            locationAccuracyMeters: locationGate.accuracyMeters ?? undefined,
+          };
 
-        const waLog = await dispatchWhatsAppNotification(
-          student,
-          record,
-          homeroom?.waliKelas || '-',
-          data.config
-        );
-        record.waStatus = waLog.status;
-        onAddAttendance(record, waLog);
-        setLastLogged({ record, waLog, thumbnail: thumb });
-        setFeedbackBanner({
-          type: status === 'Terlambat' || status === 'Pulang Awal' ? 'warning' : 'success',
-          text: `Presensi Murid ${student.name} (${classKey}) tercatat: ${status}. Notifikasi WA Wali Murid: ${waLog.status}.`,
-        });
-        if (soundEnabledRef.current) {
-          if (status === 'Terlambat' || status === 'Pulang Awal') {
-            playScanWarningSound();
-          } else {
-            playScanSuccessSound();
+          const waLog = await dispatchWhatsAppNotification(
+            student,
+            record,
+            homeroom?.waliKelas || '-',
+            data.config
+          );
+          record.waStatus = waLog.status;
+          await onAddAttendance(record, waLog);
+          setLastLogged({ record, waLog, thumbnail: thumb });
+          setFeedbackBanner({
+            type: status === 'Terlambat' || status === 'Pulang Awal' ? 'warning' : 'success',
+            text: `Presensi Murid ${student.name} (${classKey}) tersimpan ke Database GitHub: ${status}. Notifikasi WA Wali Murid: ${waLog.status}.`,
+          });
+          if (soundEnabledRef.current) {
+            if (status === 'Terlambat' || status === 'Pulang Awal') {
+              playScanWarningSound();
+            } else {
+              playScanSuccessSound();
+            }
+          }
+        } else {
+          const teacher = activeTeachers.find((t) => t.id === match.personId);
+          if (!teacher) return;
+          const status = evaluateAttendanceStatus(scanType, timeNow, data.config);
+          const activePeriod =
+            scanType === 'Jam Pelajaran'
+              ? selectedPeriod
+              : detectCurrentPeriodSlot(timeNow.slice(0, 5), data.config.periodSlots)?.period;
+          const schedEval = evaluateTeacherSchedule(teacher, dayName, activePeriod, data.config);
+
+          const record: AttendanceRecord = {
+            id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            personId: teacher.id,
+            personType: 'teacher',
+            personName: teacher.name,
+            identifier: teacher.nuptk,
+            subject: teacher.subject,
+            date: today,
+            time: timeNow,
+            timestamp: Date.now(),
+            scanType,
+            status,
+            confidence: match.confidence,
+            livenessPassed: true,
+            periodNumber: activePeriod,
+            scheduleCompliance: schedEval.compliance,
+            notes: schedEval.warningText,
+            waStatus: 'Tidak Perlu',
+            locationVerified: locationGate.status === 'inside',
+            locationDistanceMeters: locationGate.distanceMeters ?? undefined,
+            locationAccuracyMeters: locationGate.accuracyMeters ?? undefined,
+          };
+
+          await onAddAttendance(record);
+          setLastLogged({
+            record,
+            scheduleWarning: schedEval.warningText,
+            thumbnail: thumb,
+          });
+          setFeedbackBanner({
+            type: schedEval.compliant ? 'success' : 'warning',
+            text: schedEval.compliant
+              ? `Presensi Guru ${teacher.name} tersimpan ke Database GitHub (${status}) — ${schedEval.compliance}.`
+              : `Peringatan Jadwal Guru ${teacher.name}: ${schedEval.warningText}. Presensi tetap tersimpan ke Database GitHub.`,
+          });
+          if (soundEnabledRef.current) {
+            if (!schedEval.compliant || status === 'Terlambat' || status === 'Pulang Awal') {
+              playScanWarningSound();
+            } else {
+              playScanSuccessSound();
+            }
           }
         }
-      } else {
-        const teacher = data.teachers.find((t) => t.id === match.personId);
-        if (!teacher) return;
-        const status = evaluateAttendanceStatus(scanType, timeNow, data.config);
-        const activePeriod =
-          scanType === 'Jam Pelajaran'
-            ? selectedPeriod
-            : detectCurrentPeriodSlot(timeNow.slice(0, 5), data.config.periodSlots)?.period;
-        const schedEval = evaluateTeacherSchedule(teacher, dayName, activePeriod, data.config);
-
-        const record: AttendanceRecord = {
-          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          personId: teacher.id,
-          personType: 'teacher',
-          personName: teacher.name,
-          identifier: teacher.nuptk,
-          subject: teacher.subject,
-          date: today,
-          time: timeNow,
-          timestamp: Date.now(),
-          scanType,
-          status,
-          confidence: match.confidence,
-          livenessPassed: true,
-          periodNumber: activePeriod,
-          scheduleCompliance: schedEval.compliance,
-          notes: schedEval.warningText,
-          waStatus: 'Tidak Perlu',
-          locationVerified: locationGate.status === 'inside',
-          locationDistanceMeters: locationGate.distanceMeters ?? undefined,
-          locationAccuracyMeters: locationGate.accuracyMeters ?? undefined,
-        };
-
-        onAddAttendance(record);
-        setLastLogged({
-          record,
-          scheduleWarning: schedEval.warningText,
-          thumbnail: thumb,
-        });
+      } catch (err) {
+        if (soundEnabledRef.current) playScanErrorSound();
         setFeedbackBanner({
-          type: schedEval.compliant ? 'success' : 'warning',
-          text: schedEval.compliant
-            ? `Presensi Guru ${teacher.name} tercatat (${status}) — ${schedEval.compliance}.`
-            : `Peringatan Jadwal Guru ${teacher.name}: ${schedEval.warningText}. Presensi tetap dicatat untuk audit.`,
+          type: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Gagal menyimpan presensi ke Database GitHub. Periksa koneksi internet.',
         });
-        if (soundEnabledRef.current) {
-          if (!schedEval.compliant || status === 'Terlambat' || status === 'Pulang Awal') {
-            playScanWarningSound();
-          } else {
-            playScanSuccessSound();
-          }
-        }
+      } finally {
+        setSavingDb(false);
       }
     },
     [
+      activeStudents,
+      activeTeachers,
       data.config,
       data.homerooms,
-      data.students,
-      data.teachers,
+      isAuthenticated,
       locationGate,
       onAddAttendance,
+      onRequireLogin,
       scanType,
       selectedPeriod,
     ]
@@ -492,14 +535,14 @@ export function FaceScannerView({
         if (mode === 'scan' && q.detected && q.descriptor) {
           match = matchFaceDescriptor(
             q.descriptor,
-            data.students,
-            data.teachers,
+            activeStudents,
+            activeTeachers,
             data.config.faceMatchThreshold,
             targetFilter
           );
           setLiveMatch(match);
 
-          // Auto-commit scan when stable, liveness passes, location verified, and cooldown elapsed
+          // Auto-commit scan when stable, liveness passes, authenticated, location verified, and cooldown elapsed
           if (
             autoScanEnabled &&
             cameraActive &&
@@ -508,7 +551,15 @@ export function FaceScannerView({
             match.personId
           ) {
             const now = Date.now();
-            if (!locationGate.allowed) {
+            if (!isAuthenticated) {
+              if (now - lastAuthRejectAtRef.current > 8000) {
+                lastAuthRejectAtRef.current = now;
+                setFeedbackBanner({
+                  type: 'error',
+                  text: 'Silakan login Admin atau Guru terlebih dahulu untuk menyimpan presensi ke Database GitHub.',
+                });
+              }
+            } else if (!locationGate.allowed) {
               if (now - lastGeoRejectAtRef.current > 8000) {
                 lastGeoRejectAtRef.current = now;
                 setFeedbackBanner({
@@ -542,12 +593,13 @@ export function FaceScannerView({
       if (timerId) window.clearTimeout(timerId);
     };
   }, [
+    activeStudents,
+    activeTeachers,
     autoScanEnabled,
     cameraActive,
     data.config.faceMatchThreshold,
-    data.students,
-    data.teachers,
     getActiveMediaSource,
+    isAuthenticated,
     mode,
     locationGate.allowed,
     locationGate.message,
@@ -557,6 +609,15 @@ export function FaceScannerView({
 
   const handleManualVerifyAndLog = async () => {
     unlockAudioContext();
+    if (!isAuthenticated) {
+      if (soundEnabledRef.current) playScanErrorSound();
+      setFeedbackBanner({
+        type: 'error',
+        text: 'Silakan login Admin atau Guru terlebih dahulu agar hasil scan presensi tersimpan ke Database GitHub.',
+      });
+      onRequireLogin?.();
+      return;
+    }
     if (!locationGate.allowed) {
       if (soundEnabledRef.current) playScanErrorSound();
       setFeedbackBanner({
@@ -585,8 +646,8 @@ export function FaceScannerView({
     }
     const match = matchFaceDescriptor(
       q.descriptor,
-      data.students,
-      data.teachers,
+      activeStudents,
+      activeTeachers,
       data.config.faceMatchThreshold,
       targetFilter
     );
@@ -655,8 +716,16 @@ export function FaceScannerView({
     });
   };
 
-  const handleSaveRegistration = (e: React.FormEvent) => {
+  const handleSaveRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) {
+      setFeedbackBanner({
+        type: 'error',
+        text: 'Hanya Administrator yang dapat mendaftarkan atau mengubah biometrik murid/guru.',
+      });
+      onRequireLogin?.();
+      return;
+    }
     const samples = Object.values(capturedSamples).filter((s): s is FaceSample => Boolean(s));
     if (samples.length === 0) {
       setFeedbackBanner({
@@ -667,80 +736,96 @@ export function FaceScannerView({
     }
 
     const today = getTodayDateStr();
-    if (regPersonType === 'student') {
-      if (regMode === 'existing') {
-        const existing = data.students.find((s) => s.id === selectedPersonId);
-        if (!existing) return;
-        onSaveStudentFace({ ...existing, faceSamples: samples }, false);
-        setFeedbackBanner({
-          type: 'success',
-          text: `Biometrik wajah Murid "${existing.name}" (${samples.length} sudut) berhasil disimpan.`,
-        });
-      } else {
-        if (!stuName.trim() || !stuNis.trim()) {
-          setFeedbackBanner({ type: 'error', text: 'NIS dan Nama Murid wajib diisi.' });
-          return;
+    setSavingDb(true);
+    try {
+      if (regPersonType === 'student') {
+        if (regMode === 'existing') {
+          const existing = activeStudents.find((s) => s.id === selectedPersonId);
+          if (!existing) return;
+          await onSaveStudentFace({ ...existing, faceSamples: samples }, false);
+          setFeedbackBanner({
+            type: 'success',
+            text: `Biometrik wajah Murid "${existing.name}" (${samples.length} sudut) tersimpan lokal & metadata dicatat di Database GitHub.`,
+          });
+        } else {
+          if (!stuName.trim() || !stuNis.trim()) {
+            setFeedbackBanner({ type: 'error', text: 'NIS dan Nama Murid wajib diisi.' });
+            return;
+          }
+          const newStudent: Student = {
+            id: `stu-${Date.now()}`,
+            nis: stuNis.trim(),
+            name: stuName.trim(),
+            major: stuMajor,
+            grade: stuGrade,
+            parentPhone: normalizeWaPhone(stuParentPhone) || '628000000000',
+            parentName: stuParentName.trim() || undefined,
+            faceSamples: samples,
+            biometricEnrolled: true,
+            biometricSampleCount: samples.length,
+            status: 'AKTIF',
+            createdAt: today,
+          };
+          await onSaveStudentFace(newStudent, true);
+          setStuNis('');
+          setStuName('');
+          setStuParentPhone('');
+          setStuParentName('');
+          setFeedbackBanner({
+            type: 'success',
+            text: `Murid baru "${newStudent.name}" tersimpan ke Database GitHub (biometrik aman di perangkat lokal).`,
+          });
         }
-        const newStudent: Student = {
-          id: `stu-${Date.now()}`,
-          nis: stuNis.trim(),
-          name: stuName.trim(),
-          major: stuMajor,
-          grade: stuGrade,
-          parentPhone: normalizeWaPhone(stuParentPhone) || '628000000000',
-          parentName: stuParentName.trim() || undefined,
-          faceSamples: samples,
-          createdAt: today,
-        };
-        onSaveStudentFace(newStudent, true);
-        setStuNis('');
-        setStuName('');
-        setStuParentPhone('');
-        setStuParentName('');
-        setFeedbackBanner({
-          type: 'success',
-          text: `Murid baru "${newStudent.name}" beserta biometrik wajah berhasil didaftarkan.`,
-        });
-      }
-    } else {
-      if (regMode === 'existing') {
-        const existing = data.teachers.find((t) => t.id === selectedPersonId);
-        if (!existing) return;
-        onSaveTeacherFace({ ...existing, faceSamples: samples }, false);
-        setFeedbackBanner({
-          type: 'success',
-          text: `Biometrik wajah Guru "${existing.name}" (${samples.length} sudut) berhasil disimpan.`,
-        });
       } else {
-        if (!tchName.trim() || !tchNuptk.trim()) {
-          setFeedbackBanner({ type: 'error', text: 'NUPTK/Kode Guru dan Nama Guru wajib diisi.' });
-          return;
+        if (regMode === 'existing') {
+          const existing = activeTeachers.find((t) => t.id === selectedPersonId);
+          if (!existing) return;
+          await onSaveTeacherFace({ ...existing, faceSamples: samples }, false);
+          setFeedbackBanner({
+            type: 'success',
+            text: `Biometrik wajah Guru "${existing.name}" (${samples.length} sudut) tersimpan lokal & metadata dicatat di Database GitHub.`,
+          });
+        } else {
+          if (!tchName.trim() || !tchNuptk.trim()) {
+            setFeedbackBanner({ type: 'error', text: 'NUPTK/Kode Guru dan Nama Guru wajib diisi.' });
+            return;
+          }
+          const newTeacher: Teacher = {
+            id: `tch-${Date.now()}`,
+            nuptk: tchNuptk.trim(),
+            name: tchName.trim(),
+            subject: tchSubject.trim() || 'Mata Pelajaran Kejuruan',
+            phone: normalizeWaPhone(tchPhone) || undefined,
+            teachingDays: tchDays,
+            teachingHours: tchHours,
+            scheduleEntries: [],
+            faceSamples: samples,
+            biometricEnrolled: true,
+            biometricSampleCount: samples.length,
+            status: 'AKTIF',
+            createdAt: today,
+          };
+          await onSaveTeacherFace(newTeacher, true);
+          setTchNuptk('');
+          setTchName('');
+          setTchSubject('');
+          setTchPhone('');
+          setFeedbackBanner({
+            type: 'success',
+            text: `Guru baru "${newTeacher.name}" tersimpan ke Database GitHub (biometrik aman di perangkat lokal).`,
+          });
         }
-        const newTeacher: Teacher = {
-          id: `tch-${Date.now()}`,
-          nuptk: tchNuptk.trim(),
-          name: tchName.trim(),
-          subject: tchSubject.trim() || 'Mata Pelajaran Kejuruan',
-          phone: normalizeWaPhone(tchPhone) || undefined,
-          teachingDays: tchDays,
-          teachingHours: tchHours,
-          scheduleEntries: [],
-          faceSamples: samples,
-          createdAt: today,
-        };
-        onSaveTeacherFace(newTeacher, true);
-        setTchNuptk('');
-        setTchName('');
-        setTchSubject('');
-        setTchPhone('');
-        setFeedbackBanner({
-          type: 'success',
-          text: `Guru baru "${newTeacher.name}" beserta biometrik wajah berhasil didaftarkan.`,
-        });
       }
+      setCapturedSamples({});
+      setActiveAngle('front');
+    } catch (err) {
+      setFeedbackBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan data biometrik.',
+      });
+    } finally {
+      setSavingDb(false);
     }
-    setCapturedSamples({});
-    setActiveAngle('front');
   };
 
   const todayLogs = useMemo(() => {
@@ -952,6 +1037,36 @@ export function FaceScannerView({
               <span>{geoState.loading ? 'Mencari GPS...' : 'Perbarui Lokasi GPS'}</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {!isAuthenticated && (
+        <div className="rounded-2xl px-4 py-3 border bg-amber-50 border-amber-200 text-amber-950 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              Sesi database belum login. Login akun Admin atau Guru agar hasil scan presensi tersimpan otomatis ke Database GitHub.
+            </span>
+          </div>
+          {onRequireLogin && (
+            <button
+              type="button"
+              onClick={onRequireLogin}
+              className="btn-3d-emerald px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
+            >
+              Login Sekarang
+            </button>
+          )}
+        </div>
+      )}
+
+      {isAuthenticated && !securityVerified && (
+        <div className="rounded-2xl px-4 py-2.5 border bg-sky-50 border-sky-200 text-sky-900 text-xs flex items-center gap-2">
+          <ShieldAlert className="w-4 h-4 text-sky-600 shrink-0" />
+          <span>
+            Keamanan backend Database GitHub 7 tabel JSON belum ditandai terverifikasi di Panel Admin.
+            Pastikan uji keamanan dijalankan sebelum memakai data siswa asli.
+          </span>
         </div>
       )}
 
@@ -1182,20 +1297,25 @@ export function FaceScannerView({
 
                 <button
                   type="button"
-                  onClick={handleManualVerifyAndLog}
-                  className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 cursor-pointer ${
+                  disabled={savingDb}
+                  onClick={() => void handleManualVerifyAndLog()}
+                  className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 cursor-pointer disabled:opacity-60 ${
                     locationGate.allowed ? 'btn-3d-emerald' : 'btn-3d-amber'
                   }`}
                 >
-                  {locationGate.allowed ? (
+                  {savingDb ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : locationGate.allowed ? (
                     <UserCheck className="w-4 h-4" />
                   ) : (
                     <Lock className="w-4 h-4" />
                   )}
                   <span>
-                    {locationGate.allowed
-                      ? 'Verifikasi & Catat Presensi'
-                      : 'Presensi Terkunci (Cek Lokasi)'}
+                    {savingDb
+                      ? 'Menyimpan ke GitHub...'
+                      : locationGate.allowed
+                        ? 'Verifikasi & Catat Presensi'
+                        : 'Presensi Terkunci (Cek Lokasi)'}
                   </span>
                 </button>
               </div>
@@ -1470,20 +1590,20 @@ export function FaceScannerView({
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
                   >
                     {regPersonType === 'student' ? (
-                      data.students.length === 0 ? (
+                      activeStudents.length === 0 ? (
                         <option value="">Belum ada data murid — pilih "+ Tambah Baru"</option>
                       ) : (
-                        data.students.map((s) => (
+                        activeStudents.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name} — {s.grade} {s.major} ({s.nis}){' '}
                             {s.faceSamples.length > 0 ? '[Sudah Rekam]' : '[Belum]'}
                           </option>
                         ))
                       )
-                    ) : data.teachers.length === 0 ? (
+                    ) : activeTeachers.length === 0 ? (
                       <option value="">Belum ada data guru — pilih "+ Tambah Baru"</option>
                     ) : (
-                      data.teachers.map((t) => (
+                      activeTeachers.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name} — {t.subject}{' '}
                           {t.faceSamples.length > 0 ? '[Sudah Rekam]' : '[Belum]'}
@@ -1742,10 +1862,19 @@ export function FaceScannerView({
 
               <button
                 type="submit"
-                className="btn-3d-sapphire w-full py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                disabled={savingDb}
+                className="btn-3d-sapphire w-full py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Simpan Profil Biometrik ke Sistem</span>
+                {savingDb ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+                <span>
+                  {savingDb
+                    ? 'Menyimpan ke Database GitHub...'
+                    : 'Simpan Profil Biometrik ke Sistem'}
+                </span>
               </button>
             </form>
           )}

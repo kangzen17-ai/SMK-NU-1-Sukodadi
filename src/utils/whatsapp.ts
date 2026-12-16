@@ -1,4 +1,5 @@
 import { getMajorName } from '../data/defaults';
+import { githubApi } from '../services/githubApi';
 import { AttendanceRecord, SchoolConfig, Student, WhatsAppLog } from '../types';
 
 export function normalizeWaPhone(raw: string): string {
@@ -86,83 +87,21 @@ export async function dispatchWhatsAppNotification(
     };
   }
 
-  // Gateway API dispatch (Fonnte / Wablas / Google Apps Script Webhook)
+  // Gateway API dispatch routed securely via server proxy (/api/wa/send)
   try {
-    if (config.waConfig.mode === 'fonnte') {
-      if (!config.waConfig.apiToken) {
-        return {
-          ...baseLog,
-          status: 'Antrean',
-          responseDetail: 'Token API Fonnte belum diisi — gunakan link wa.me',
-        };
-      }
-      const res = await fetch(config.waConfig.apiUrl || 'https://api.fonnte.com/send', {
-        method: 'POST',
-        headers: {
-          Authorization: config.waConfig.apiToken,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          target: normalizedPhone,
-          message,
-        }),
-      });
-      if (res.ok) {
-        return { ...baseLog, status: 'Terkirim', responseDetail: 'Terkirim via Fonnte API' };
-      }
-      return { ...baseLog, status: 'Gagal', responseDetail: `Fonnte HTTP ${res.status}` };
-    }
-
-    if (config.waConfig.mode === 'wablas') {
-      if (!config.waConfig.apiToken || !config.waConfig.apiUrl) {
-        return {
-          ...baseLog,
-          status: 'Antrean',
-          responseDetail: 'URL / Token Wablas belum diisi',
-        };
-      }
-      const res = await fetch(config.waConfig.apiUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: config.waConfig.apiToken,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          phone: normalizedPhone,
-          message,
-        }),
-      });
-      if (res.ok) {
-        return { ...baseLog, status: 'Terkirim', responseDetail: 'Terkirim via Wablas API' };
-      }
-      return { ...baseLog, status: 'Gagal', responseDetail: `Wablas HTTP ${res.status}` };
-    }
-
-    if (config.waConfig.mode === 'gas_webhook') {
-      const targetUrl = config.waConfig.apiUrl || config.syncConfig.gasUrl;
-      if (!targetUrl) {
-        return {
-          ...baseLog,
-          status: 'Antrean',
-          responseDetail: 'URL Webhook GAS / REST API belum diisi',
-        };
-      }
-      const res = await fetch(targetUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'SEND_WHATSAPP',
-          phone: normalizedPhone,
-          studentName: student.name,
-          classKey: `${student.major}-${student.grade}`,
-          message,
-        }),
-      });
-      if (res.ok) {
-        return { ...baseLog, status: 'Terkirim', responseDetail: 'Diteruskan ke GAS / REST Webhook' };
-      }
-      return { ...baseLog, status: 'Gagal', responseDetail: `Webhook HTTP ${res.status}` };
-    }
+    const res = await githubApi.sendWaServer({
+      mode: config.waConfig.mode,
+      apiUrl: config.waConfig.apiUrl,
+      phone: normalizedPhone,
+      message,
+      studentName: student.name,
+      classKey: `${student.major}-${student.grade}`,
+    });
+    return {
+      ...baseLog,
+      status: res.success ? 'Terkirim' : res.status === 'Antrean' ? 'Antrean' : 'Gagal',
+      responseDetail: res.message,
+    };
   } catch (err) {
     return {
       ...baseLog,
@@ -170,6 +109,4 @@ export async function dispatchWhatsAppNotification(
       responseDetail: err instanceof Error ? err.message : 'Koneksi gateway gagal',
     };
   }
-
-  return baseLog;
 }

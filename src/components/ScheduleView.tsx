@@ -6,8 +6,8 @@ import { AppData, DayOfWeek, PeriodSlot, SchoolConfig, Teacher } from '../types'
 interface ScheduleViewProps {
   data: AppData;
   isAdmin: boolean;
-  onUpdateConfig: (next: SchoolConfig) => void;
-  onUpdateTeacher: (teacher: Teacher) => void;
+  onUpdateConfig: (next: SchoolConfig) => Promise<void> | void;
+  onUpdateTeacher: (teacher: Teacher) => Promise<void> | void;
   onRequireAdmin: () => void;
 }
 
@@ -23,36 +23,63 @@ export function ScheduleView({
   const [activeDays, setActiveDays] = useState<DayOfWeek[]>(data.config.activeDays);
   const [slots, setSlots] = useState<PeriodSlot[]>(data.config.periodSlots);
   const [savedNotice, setSavedNotice] = useState('');
+  const [errorNotice, setErrorNotice] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const activeTeachers = data.teachers.filter((t) => t.status !== 'NONAKTIF');
 
   // Teacher Schedule Editor
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>(
-    data.teachers[0]?.id ?? ''
+    activeTeachers[0]?.id ?? ''
   );
   const [newEntryDay, setNewEntryDay] = useState<DayOfWeek>('Senin');
   const [newEntryPeriod, setNewEntryPeriod] = useState<number>(1);
   const [newEntryClass, setNewEntryClass] = useState<string>('AK-X');
 
-  const selectedTeacher = data.teachers.find((t) => t.id === selectedTeacherId) ?? null;
+  const selectedTeacher = activeTeachers.find((t) => t.id === selectedTeacherId) ?? null;
 
   const allClassKeys = MAJORS.flatMap((m) =>
     GRADES.map((g) => `${m.code}-${g}`)
   );
 
-  const handleSaveGlobalSchedule = (e: React.FormEvent) => {
+  const handleSaveGlobalSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin) {
       onRequireAdmin();
       return;
     }
-    onUpdateConfig({
-      ...data.config,
-      entryTimeLimit: entryLimit,
-      exitTimeLimit: exitLimit,
-      activeDays,
-      periodSlots: slots,
-    });
-    setSavedNotice('Pengaturan batas jam, hari aktif, dan Jam ke-1 s.d. ke-8 berhasil disimpan.');
-    window.setTimeout(() => setSavedNotice(''), 4000);
+    setSaving(true);
+    setErrorNotice('');
+    setSavedNotice('');
+    try {
+      await onUpdateConfig({
+        ...data.config,
+        entryTimeLimit: entryLimit,
+        exitTimeLimit: exitLimit,
+        activeDays,
+        periodSlots: slots,
+      });
+      setSavedNotice('Pengaturan batas jam, hari aktif, dan Jam ke-1 s.d. ke-8 berhasil disimpan ke Database GitHub.');
+      window.setTimeout(() => setSavedNotice(''), 4000);
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan jadwal.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const applyTeacherUpdate = async (updated: Teacher, successMsg: string) => {
+    setSaving(true);
+    setErrorNotice('');
+    try {
+      await onUpdateTeacher(updated);
+      setSavedNotice(successMsg);
+      window.setTimeout(() => setSavedNotice(''), 3000);
+    } catch (err) {
+      setErrorNotice(err instanceof Error ? err.message : 'Gagal memperbarui jadwal guru.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const toggleTeacherDay = (day: DayOfWeek) => {
@@ -65,7 +92,10 @@ export function ScheduleView({
     const nextDays = exists
       ? selectedTeacher.teachingDays.filter((d) => d !== day)
       : [...selectedTeacher.teachingDays, day];
-    onUpdateTeacher({ ...selectedTeacher, teachingDays: nextDays });
+    void applyTeacherUpdate(
+      { ...selectedTeacher, teachingDays: nextDays },
+      `Hari mengajar ${selectedTeacher.name} diperbarui.`
+    );
   };
 
   const toggleTeacherHour = (hr: number) => {
@@ -78,7 +108,10 @@ export function ScheduleView({
     const nextHours = exists
       ? selectedTeacher.teachingHours.filter((h) => h !== hr)
       : [...selectedTeacher.teachingHours, hr].sort((a, b) => a - b);
-    onUpdateTeacher({ ...selectedTeacher, teachingHours: nextHours });
+    void applyTeacherUpdate(
+      { ...selectedTeacher, teachingHours: nextHours },
+      `Jam mengajar ${selectedTeacher.name} diperbarui.`
+    );
   };
 
   const handleAddTeacherClassEntry = () => {
@@ -98,7 +131,6 @@ export function ScheduleView({
       ...selectedTeacher.scheduleEntries,
       { day: newEntryDay, period: newEntryPeriod, classKey: newEntryClass },
     ];
-    // Also ensure day & hour are enabled
     const nextDays = selectedTeacher.teachingDays.includes(newEntryDay)
       ? selectedTeacher.teachingDays
       : [...selectedTeacher.teachingDays, newEntryDay];
@@ -106,12 +138,15 @@ export function ScheduleView({
       ? selectedTeacher.teachingHours
       : [...selectedTeacher.teachingHours, newEntryPeriod].sort((a, b) => a - b);
 
-    onUpdateTeacher({
-      ...selectedTeacher,
-      teachingDays: nextDays,
-      teachingHours: nextHours,
-      scheduleEntries: nextEntries,
-    });
+    void applyTeacherUpdate(
+      {
+        ...selectedTeacher,
+        teachingDays: nextDays,
+        teachingHours: nextHours,
+        scheduleEntries: nextEntries,
+      },
+      `Slot mengajar ${newEntryDay} Jam ke-${newEntryPeriod} (${newEntryClass}) disimpan.`
+    );
   };
 
   const handleRemoveTeacherClassEntry = (idx: number) => {
@@ -121,7 +156,10 @@ export function ScheduleView({
       return;
     }
     const nextEntries = selectedTeacher.scheduleEntries.filter((_, i) => i !== idx);
-    onUpdateTeacher({ ...selectedTeacher, scheduleEntries: nextEntries });
+    void applyTeacherUpdate(
+      { ...selectedTeacher, scheduleEntries: nextEntries },
+      'Slot jadwal guru diperbarui.'
+    );
   };
 
   return (
@@ -151,10 +189,22 @@ export function ScheduleView({
         </div>
       </div>
 
+      {saving && (
+        <div className="rounded-2xl bg-sky-50 border border-sky-200 px-4 py-3 text-sm font-semibold text-sky-900">
+          Menyimpan perubahan ke Database GitHub...
+        </div>
+      )}
+
       {savedNotice && (
         <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-900 flex items-center gap-2">
           <CheckCircle2 className="w-5 h-5 text-emerald-600" />
           <span>{savedNotice}</span>
+        </div>
+      )}
+
+      {errorNotice && (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm font-semibold text-rose-900">
+          {errorNotice}
         </div>
       )}
 
@@ -311,10 +361,10 @@ export function ScheduleView({
               onChange={(e) => setSelectedTeacherId(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold bg-white"
             >
-              {data.teachers.length === 0 ? (
-                <option value="">Belum ada data guru</option>
+              {activeTeachers.length === 0 ? (
+                <option value="">Belum ada data guru aktif</option>
               ) : (
-                data.teachers.map((t) => (
+                activeTeachers.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name} — {t.subject} ({t.teachingDays.length} hari, {t.teachingHours.length} jam)
                   </option>

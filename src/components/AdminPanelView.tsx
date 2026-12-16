@@ -1,49 +1,69 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
+  AlertCircle,
   CheckCircle2,
   CloudUpload,
-  Copy,
   Crosshair,
+  Database,
   DatabaseBackup,
   Download,
   ExternalLink,
   Flame,
+  FolderGit2,
   Globe,
+  Loader2,
   Lock,
   LogOut,
   MapPin,
   MessageCircle,
+  Power,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldCheck,
   Upload,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { getMajorName } from '../data/defaults';
-import { AppData, ClassHomeroom, SchoolConfig, WaGatewayMode } from '../types';
+import {
+  ActivityLog,
+  AppData,
+  AuthUser,
+  ClassHomeroom,
+  GitHubDbStatus,
+  SchoolConfig,
+  SecurityCheckItem,
+  UserRole,
+  WaGatewayMode,
+} from '../types';
 import {
   explainFirebaseAuthError,
   FIREBASE_PROJECT_ID,
   isBootstrapAdminEmail,
 } from '../firebase';
+import { githubApi } from '../services/githubApi';
 import { requestCurrentPosition } from '../utils/geolocation';
-import {
-  exportBackupJson,
-  GOOGLE_APPS_SCRIPT_TEMPLATE,
-  syncToGoogleAppsScript,
-} from '../utils/storage';
+import { exportBackupJson } from '../utils/storage';
 import { buildWaMessage } from '../utils/whatsapp';
 
 interface AdminPanelViewProps {
   data: AppData;
   isAdmin: boolean;
+  currentUser: AuthUser | null;
+  securityVerified: boolean;
   firebaseUser: User | null;
   onGoogleSignIn: () => Promise<void>;
   onGoogleSignOut: () => Promise<void>;
   onPushLocalToFirebase: () => Promise<number>;
   onRequireAdmin: () => void;
-  onUpdateConfig: (cfg: SchoolConfig) => void;
-  onUpdateHomerooms: (homerooms: ClassHomeroom[]) => void;
+  onUpdateConfig: (cfg: SchoolConfig) => Promise<void> | void;
+  onUpdateHomerooms: (homerooms: ClassHomeroom[]) => Promise<void> | void;
+  onRefreshFromGitHub: () => Promise<void>;
+  onRefreshAuthStatus?: () => Promise<void>;
+  onSecurityVerified: () => void;
   onRestoreBackup: (restored: AppData) => void;
   onResetAll: () => void;
 }
@@ -51,6 +71,8 @@ interface AdminPanelViewProps {
 export function AdminPanelView({
   data,
   isAdmin,
+  currentUser,
+  securityVerified,
   firebaseUser,
   onGoogleSignIn,
   onGoogleSignOut,
@@ -58,18 +80,83 @@ export function AdminPanelView({
   onRequireAdmin,
   onUpdateConfig,
   onUpdateHomerooms,
+  onRefreshFromGitHub,
+  onRefreshAuthStatus,
+  onSecurityVerified,
   onRestoreBackup,
   onResetAll,
 }: AdminPanelViewProps) {
   const [configDraft, setConfigDraft] = useState<SchoolConfig>(data.config);
   const [homeroomsDraft, setHomeroomsDraft] = useState<ClassHomeroom[]>(data.homerooms);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [savingAll, setSavingAll] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [verifyingSecurity, setVerifyingSecurity] = useState(false);
+  const [securityChecks, setSecurityChecks] = useState<SecurityCheckItem[] | null>(null);
+  const [ghStatus, setGhStatus] = useState<GitHubDbStatus | null>(null);
+  const [loadingGhStatus, setLoadingGhStatus] = useState(false);
+  const [ghActionBusy, setGhActionBusy] = useState(false);
   const [pushingFirebase, setPushingFirebase] = useState(false);
   const [locatingSchool, setLocatingSchool] = useState(false);
-  const [showGasScript, setShowGasScript] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  // USERS & LOG_AKTIVITAS states
+  const [usersList, setUsersList] = useState<AuthUser[]>([]);
+  const [logsList, setLogsList] = useState<ActivityLog[]>([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+  const [newUserUsername, setNewUserUsername] = useState('');
+  const [newUserFullName, setNewUserFullName] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserRole, setNewUserRole] = useState<UserRole>('GURU');
+
+  useEffect(() => {
+    setConfigDraft(data.config);
+  }, [data.config]);
+
+  useEffect(() => {
+    setHomeroomsDraft(data.homerooms);
+  }, [data.homerooms]);
+
+  const loadGitHubStatus = async () => {
+    setLoadingGhStatus(true);
+    try {
+      const res = await githubApi.getGitHubStatus();
+      setGhStatus(res.status);
+    } catch {
+      // Optional status inspection
+    } finally {
+      setLoadingGhStatus(false);
+    }
+  };
+
+  const loadUsersAndLogs = async () => {
+    if (!isAdmin || !currentUser) return;
+    setLoadingAudit(true);
+    try {
+      const [uRes, lRes] = await Promise.all([
+        githubApi.listUsers(),
+        githubApi.listActivityLogs(),
+      ]);
+      setUsersList(uRes.data || []);
+      setLogsList(lRes.data || []);
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memuat USERS / LOG_AKTIVITAS.',
+      });
+    } finally {
+      setLoadingAudit(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAdmin && currentUser) {
+      void loadUsersAndLogs();
+      void loadGitHubStatus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, currentUser?.userId]);
 
   if (!isAdmin) {
     return (
@@ -82,7 +169,7 @@ export function AdminPanelView({
             Panel Konfigurasi Administrator
           </h1>
           <p className="text-sm text-slate-600">
-            Silakan login menggunakan akun Administrator untuk mengatur identitas sekolah, wali kelas per rombel, WhatsApp Gateway, Google Apps Script Sync, serta Backup & Restore JSON.
+            Silakan login menggunakan akun Administrator (peran ADMIN) untuk mengatur identitas sekolah, wali kelas, akun pengguna, verifikasi Database GitHub 7 tabel JSON, serta Backup JSON.
           </p>
           <button
             type="button"
@@ -97,14 +184,27 @@ export function AdminPanelView({
     );
   }
 
-  const handleSaveAll = (e: React.FormEvent) => {
+  const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateConfig(configDraft);
-    onUpdateHomerooms(homeroomsDraft);
-    setNotice({
-      type: 'ok',
-      text: 'Seluruh konfigurasi sekolah, Wali Kelas, WhatsApp Gateway, dan API berhasil disimpan.',
-    });
+    setSavingAll(true);
+    setNotice(null);
+    try {
+      await onUpdateConfig(configDraft);
+      await onUpdateHomerooms(homeroomsDraft);
+      setNotice({
+        type: 'ok',
+        text: 'Seluruh konfigurasi sekolah, Wali Kelas, dan pengaturan aplikasi berhasil disimpan ke Database GitHub.',
+      });
+      await loadUsersAndLogs();
+      await loadGitHubStatus();
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan ke Database GitHub.',
+      });
+    } finally {
+      setSavingAll(false);
+    }
   };
 
   const handleRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -132,24 +232,179 @@ export function AdminPanelView({
     e.target.value = '';
   };
 
-  const handleSyncGas = async () => {
+  const handleRefreshGitHub = async () => {
     setSyncing(true);
-    const merged: AppData = { ...data, config: configDraft, homerooms: homeroomsDraft };
-    const result = await syncToGoogleAppsScript(merged);
-    setSyncing(false);
-    if (result.ok) {
-      const updatedCfg: SchoolConfig = {
-        ...configDraft,
-        syncConfig: {
-          ...configDraft.syncConfig,
-          lastSyncedAt: new Date().toLocaleString('id-ID'),
-        },
+    setNotice(null);
+    try {
+      await onRefreshFromGitHub();
+      await Promise.all([loadUsersAndLogs(), loadGitHubStatus()]);
+      setNotice({
+        type: 'ok',
+        text: 'Data 7 tabel JSON dari Repositori GitHub berhasil dimuat ulang.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal membaca Repositori GitHub.',
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleInitTables = async () => {
+    setGhActionBusy(true);
+    setNotice(null);
+    try {
+      const res = await githubApi.initGitHubDatabase({ mode: 'init_tables' });
+      setNotice({ type: 'ok', text: res.message });
+      await Promise.all([loadGitHubStatus(), onRefreshAuthStatus?.() ?? Promise.resolve()]);
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menginisialisasi 7 tabel JSON di GitHub.',
+      });
+    } finally {
+      setGhActionBusy(false);
+    }
+  };
+
+  const handleConnectOAuth = async () => {
+    setGhActionBusy(true);
+    setNotice(null);
+    try {
+      const { url } = await githubApi.getGitHubOAuthUrl();
+      const popup = window.open(url, 'github_oauth_popup', 'width=640,height=720');
+      if (!popup) {
+        setNotice({ type: 'err', text: 'Popup diblokir browser. Izinkan popup untuk menghubungkan GitHub OAuth.' });
+        setGhActionBusy(false);
+        return;
+      }
+      const cleanup = () => {
+        window.removeEventListener('message', onMsg);
+        window.clearInterval(poll);
       };
-      setConfigDraft(updatedCfg);
-      onUpdateConfig(updatedCfg);
-      setNotice({ type: 'ok', text: result.message });
-    } else {
-      setNotice({ type: 'err', text: result.message });
+      const onMsg = async (event: MessageEvent) => {
+        if (event.origin !== window.location.origin) return;
+        const payload = event.data as { type?: string; error?: string } | null;
+        if (payload?.type === 'OAUTH_AUTH_SUCCESS') {
+          cleanup();
+          setNotice({ type: 'ok', text: 'Akun GitHub OAuth berhasil terhubung!' });
+          await Promise.all([loadGitHubStatus(), onRefreshAuthStatus?.() ?? Promise.resolve()]);
+          setGhActionBusy(false);
+        } else if (payload?.type === 'OAUTH_AUTH_ERROR') {
+          cleanup();
+          setNotice({ type: 'err', text: payload.error || 'Gagal menghubungkan GitHub OAuth.' });
+          setGhActionBusy(false);
+        }
+      };
+      window.addEventListener('message', onMsg);
+      const poll = window.setInterval(() => {
+        if (popup.closed) {
+          cleanup();
+          void Promise.all([loadGitHubStatus(), onRefreshAuthStatus?.() ?? Promise.resolve()]).finally(() =>
+            setGhActionBusy(false)
+          );
+        }
+      }, 500);
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memulai GitHub OAuth.',
+      });
+      setGhActionBusy(false);
+    }
+  };
+
+  const handleDisconnectOAuth = async () => {
+    setGhActionBusy(true);
+    try {
+      const res = await githubApi.disconnectGitHubOAuth();
+      setNotice({ type: 'ok', text: res.message });
+      await Promise.all([loadGitHubStatus(), onRefreshAuthStatus?.() ?? Promise.resolve()]);
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memutuskan sesi OAuth.',
+      });
+    } finally {
+      setGhActionBusy(false);
+    }
+  };
+
+  const handleRunSecurityTest = async () => {
+    setVerifyingSecurity(true);
+    setNotice(null);
+    try {
+      const res = await githubApi.verifySecurity();
+      setSecurityChecks(res.checks);
+      if (res.success) {
+        onSecurityVerified();
+        setNotice({
+          type: 'ok',
+          text: 'Verifikasi keamanan backend & kesiapan 7 file JSON Database GitHub LULUS.',
+        });
+        await Promise.all([loadUsersAndLogs(), loadGitHubStatus()]);
+      } else {
+        setNotice({
+          type: 'err',
+          text: res.message || 'Beberapa pemeriksaan keamanan atau tabel GitHub belum siap.',
+        });
+      }
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menguji keamanan backend.',
+      });
+    } finally {
+      setVerifyingSecurity(false);
+    }
+  };
+
+  const handleCreateUser = async () => {
+    if (!newUserUsername.trim() || newUserPassword.length < 6) {
+      setNotice({
+        type: 'err',
+        text: 'Username wajib diisi dan password minimal 6 karakter.',
+      });
+      return;
+    }
+    setLoadingAudit(true);
+    try {
+      const res = await githubApi.createUser({
+        username: newUserUsername.trim(),
+        fullName: newUserFullName.trim() || newUserUsername.trim(),
+        password: newUserPassword,
+        role: newUserRole,
+      });
+      setNewUserUsername('');
+      setNewUserFullName('');
+      setNewUserPassword('');
+      setNotice({ type: 'ok', text: res.message });
+      await loadUsersAndLogs();
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menambah pengguna baru.',
+      });
+    } finally {
+      setLoadingAudit(false);
+    }
+  };
+
+  const handleDeactivateUser = async (userId: string) => {
+    setLoadingAudit(true);
+    try {
+      const res = await githubApi.deactivateUser(userId);
+      setNotice({ type: 'ok', text: res.message });
+      await loadUsersAndLogs();
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menonaktifkan pengguna.',
+      });
+    } finally {
+      setLoadingAudit(false);
     }
   };
 
@@ -205,27 +460,28 @@ export function AdminPanelView({
     );
 
   return (
-    <form onSubmit={handleSaveAll} className="space-y-5">
+    <form onSubmit={(e) => void handleSaveAll(e)} className="space-y-5">
       <div className="card-3d rounded-2xl p-5 bg-gradient-to-r from-emerald-700 via-teal-700 to-sky-700 text-white border-emerald-800">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
             <div className="text-xs font-semibold text-emerald-100">
-              {configDraft.schoolName} · Pengaturan Sistem
+              {configDraft.schoolName} · Pengaturan Sistem ({currentUser?.username || 'Admin'})
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
               Panel Administrator
             </h1>
             <p className="text-xs sm:text-sm text-white/90">
-              Pengaturan identitas sekolah, 12 Wali Kelas, WhatsApp Gateway, Google Apps Script Sync, dan Backup JSON.
+              Pengaturan identitas sekolah, 12 Wali Kelas, Manajemen Akun, Verifikasi 7 Tabel JSON GitHub, Log Aktivitas, dan Backup JSON.
             </p>
           </div>
 
           <button
             type="submit"
-            className="btn-3d-amber px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer shrink-0 self-start sm:self-center"
+            disabled={savingAll}
+            className="btn-3d-amber px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer shrink-0 self-start sm:self-center disabled:opacity-60"
           >
-            <Save className="w-4 h-4" />
-            <span>Simpan Semua Pengaturan</span>
+            {savingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            <span>{savingAll ? 'Menyimpan...' : 'Simpan Semua Pengaturan'}</span>
           </button>
         </div>
       </div>
@@ -238,13 +494,17 @@ export function AdminPanelView({
               : 'bg-rose-50 border-rose-200 text-rose-900'
           }`}
         >
-          <CheckCircle2 className="w-5 h-5 shrink-0" />
+          {notice.type === 'ok' ? (
+            <CheckCircle2 className="w-5 h-5 shrink-0" />
+          ) : (
+            <AlertCircle className="w-5 h-5 shrink-0" />
+          )}
           <span>{notice.text}</span>
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: School Identity, Biometric Threshold, Admin Password & Wali Kelas */}
+        {/* Left Column: School Identity, Biometric Threshold, GPS Geofencing & Wali Kelas */}
         <div className="lg:col-span-6 space-y-6">
           <div className="card-3d rounded-2xl p-5 space-y-4">
             <h2 className="text-base font-bold text-slate-900">
@@ -337,8 +597,8 @@ export function AdminPanelView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
-              <div>
+            <div className="pt-2 border-t border-slate-100">
+              <div className="max-w-xs">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Ambang Cocok Wajah (%)
                 </label>
@@ -356,48 +616,10 @@ export function AdminPanelView({
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono-num"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Username Admin
-                </label>
-                <input
-                  type="text"
-                  value={configDraft.adminCredentials.username}
-                  onChange={(e) =>
-                    setConfigDraft({
-                      ...configDraft,
-                      adminCredentials: {
-                        ...configDraft.adminCredentials,
-                        username: e.target.value,
-                      },
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Password Admin
-                </label>
-                <input
-                  type="text"
-                  value={configDraft.adminCredentials.password}
-                  onChange={(e) =>
-                    setConfigDraft({
-                      ...configDraft,
-                      adminCredentials: {
-                        ...configDraft.adminCredentials,
-                        password: e.target.value,
-                      },
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                />
-              </div>
             </div>
           </div>
 
-          {/* Pembatas Lokasi Sekolah (Geofencing GPS & Keamanan Anti-Absen di Rumah) */}
+          {/* Pembatas Lokasi Sekolah (Geofencing GPS) */}
           <div className="card-3d rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -602,7 +824,7 @@ export function AdminPanelView({
                         },
                       })
                     }
-                    placeholder="Kode PIN Sekolah (mis. 1945)"
+                    placeholder="Kode PIN Sekolah"
                     className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-mono-num"
                   />
                 )}
@@ -628,10 +850,10 @@ export function AdminPanelView({
             </div>
           </div>
 
-          {/* 12 Wali Kelas Editor */}
+          {/* 12 Wali Kelas Editor (Terhubung ke sheet KELAS) */}
           <div className="card-3d rounded-2xl p-5 space-y-3">
             <h2 className="text-base font-bold text-slate-900">
-              Pengaturan Nama Wali Kelas (AK, MP, TEI, TSM · Kelas X, XI, XII)
+              Pengaturan Nama Wali Kelas — Tabel KELAS (AK, MP, TEI, TSM)
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {homeroomsDraft.map((hr, idx) => (
@@ -658,119 +880,337 @@ export function AdminPanelView({
           </div>
         </div>
 
-        {/* Right Column: Firebase Cloud, WhatsApp Gateway, GAS/REST Sync & Backup/Restore */}
+        {/* Right Column: GitHub Repository Database Status & Security, USERS, LOG_AKTIVITAS, WA, Firebase, Backup */}
         <div className="lg:col-span-6 space-y-6">
-          {/* Firebase Cloud Database & Auth Card */}
+          {/* GitHub Repository Backend Status & Security Self-Test */}
           <div className="card-3d rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <Flame className="w-5 h-5 text-amber-600" />
+              <div className="flex items-center gap-2">
+                <FolderGit2 className="w-5 h-5 text-emerald-600" />
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Firebase Cloud Firestore & Autentikasi Google
+                    Database Repositori GitHub (7 Tabel JSON)
                   </h2>
-                  <p className="text-[11px] text-slate-500 font-mono-num">
-                    Project ID: {FIREBASE_PROJECT_ID}
+                  <p className="text-[11px] text-slate-500">
+                    Token GitHub aman di sisi server · Biometrik mentah diisolasi lokal
                   </p>
                 </div>
               </div>
               <span
                 className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
-                  firebaseUser
+                  securityVerified
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                     : 'bg-amber-50 border-amber-200 text-amber-800'
                 }`}
               >
-                {firebaseUser ? 'Tersambung Real-Time' : 'Belum Login Google'}
+                {securityVerified ? 'Keamanan Teruji' : 'Perlu Uji Keamanan'}
               </span>
             </div>
 
-            {firebaseUser ? (
-              <div className="space-y-3">
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
-                  <div className="font-bold text-slate-900">
-                    Akun Terhubung: {firebaseUser.displayName || firebaseUser.email}
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] text-slate-500 font-medium">Repositori Target</div>
+                  <div className="font-mono font-bold text-slate-900">
+                    {ghStatus?.repoConfigured
+                      ? `${ghStatus.owner}/${ghStatus.repo} (branch: ${ghStatus.branch})`
+                      : 'Belum dikonfigurasi'}
                   </div>
-                  <div className="text-slate-600 font-mono-num">
-                    {firebaseUser.email} · Peran:{' '}
-                    {isBootstrapAdminEmail(firebaseUser.email) ? 'Admin Utama' : 'Operator'}
-                  </div>
+                  {ghStatus?.githubLogin && (
+                    <div className="text-[11px] text-emerald-700 font-semibold">
+                      Akun GitHub: @{ghStatus.githubLogin}{' '}
+                      {ghStatus.oauthConnected ? '(OAuth)' : '(Server Token)'}
+                    </div>
+                  )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={pushingFirebase}
-                    onClick={async () => {
-                      setPushingFirebase(true);
-                      try {
-                        const total = await onPushLocalToFirebase();
-                        setNotice({
-                          type: 'ok',
-                          text: `Berhasil menyinkronkan ${total} entri data lokal ke Firebase Firestore.`,
-                        });
-                      } catch (err) {
-                        setNotice({
-                          type: 'err',
-                          text:
-                            err instanceof Error
-                              ? err.message
-                              : 'Gagal mengunggah data ke Firestore.',
-                        });
-                      } finally {
-                        setPushingFirebase(false);
-                      }
-                    }}
-                    className="btn-3d-emerald px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                {ghStatus?.repoUrl && (
+                  <a
+                    href={ghStatus.repoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-3d-neutral px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
                   >
-                    <CloudUpload className="w-4 h-4" />
-                    <span>
-                      {pushingFirebase
-                        ? 'Mengunggah ke Firestore...'
-                        : 'Unggah Data Lokal ke Firestore'}
-                    </span>
-                  </button>
+                    <span>Buka folder database/ di GitHub</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
 
+              {loadingGhStatus ? (
+                <div className="flex items-center gap-2 text-slate-500 py-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Memeriksa status 7 file JSON di GitHub...</span>
+                </div>
+              ) : ghStatus && ghStatus.tables.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                  {ghStatus.tables.map((t) => (
+                    <div
+                      key={t.table}
+                      className="flex items-center justify-between rounded-lg bg-white border border-slate-200 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-800 text-[11px]">{t.table}</div>
+                        <div className="text-[10px] font-mono text-slate-500 truncate">
+                          {t.path}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                          t.exists
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {t.exists ? `${t.rowCount} baris` : 'Belum ada'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={verifyingSecurity}
+                onClick={() => void handleRunSecurityTest()}
+                className="btn-3d-emerald px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {verifyingSecurity ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4" />
+                )}
+                <span>{verifyingSecurity ? 'Menguji...' : 'Uji Keamanan & 7 Tabel GitHub'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={() => void handleRefreshGitHub()}
+                className="btn-3d-sapphire px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+                <span>{syncing ? 'Memuat...' : 'Muat Ulang Data GitHub'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={ghActionBusy}
+                onClick={() => void handleInitTables()}
+                className="btn-3d-neutral px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Database className="w-4 h-4" />
+                <span>{ghActionBusy ? 'Memproses...' : 'Inisialisasi 7 Tabel JSON'}</span>
+              </button>
+
+              {ghStatus?.oauthConfigured &&
+                (ghStatus.oauthConnected ? (
                   <button
                     type="button"
-                    onClick={() => void onGoogleSignOut()}
-                    className="btn-3d-neutral px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer text-rose-700"
+                    disabled={ghActionBusy}
+                    onClick={() => void handleDisconnectOAuth()}
+                    className="btn-3d-neutral px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer text-rose-700"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>Keluar Google</span>
+                    <span>Putuskan OAuth</span>
                   </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <p className="text-xs text-slate-600">
-                  Masuk menggunakan akun Google untuk mengaktifkan database cloud Firestore lintas perangkat secara otomatis.
-                </p>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await onGoogleSignIn();
-                      setNotice({
-                        type: 'ok',
-                        text: 'Berhasil terhubung ke Firebase Cloud Firestore.',
-                      });
-                    } catch (err) {
-                      const issue = explainFirebaseAuthError(err);
-                      setNotice({
-                        type: 'err',
-                        text: `${issue.title}: ${issue.message}${issue.actionHint ? ` ${issue.actionHint}` : ''}`,
-                      });
-                    }
-                  }}
-                  className="btn-3d-sapphire px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <Globe className="w-4 h-4" />
-                  <span>Hubungkan Google & Aktifkan Firebase</span>
-                </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={ghActionBusy}
+                    onClick={() => void handleConnectOAuth()}
+                    className="btn-3d-neutral px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FolderGit2 className="w-3.5 h-3.5" />
+                    <span>Hubungkan GitHub OAuth</span>
+                  </button>
+                ))}
+            </div>
+
+            {securityChecks && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2 text-xs">
+                {securityChecks.map((chk) => (
+                  <div key={chk.name} className="flex items-start gap-2">
+                    {chk.ok ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    )}
+                    <div>
+                      <div className="font-bold text-slate-900">{chk.name}</div>
+                      <div className="text-slate-600">{chk.detail}</div>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
 
+          {/* USERS Management */}
+          <div className="card-3d rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Users className="w-5 h-5 text-sky-600" />
+                <h2 className="text-base font-bold text-slate-900">
+                  Manajemen Akun Pengguna (Tabel USERS)
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadUsersAndLogs()}
+                className="text-xs font-bold text-sky-700 hover:underline cursor-pointer"
+              >
+                Segarkan
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                value={newUserUsername}
+                onChange={(e) => setNewUserUsername(e.target.value)}
+                placeholder="Username baru"
+                className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+              <input
+                type="text"
+                value={newUserFullName}
+                onChange={(e) => setNewUserFullName(e.target.value)}
+                placeholder="Nama lengkap"
+                className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+              <input
+                type="password"
+                value={newUserPassword}
+                onChange={(e) => setNewUserPassword(e.target.value)}
+                placeholder="Password (min. 6 karakter)"
+                className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+              <div className="flex gap-2">
+                <select
+                  value={newUserRole}
+                  onChange={(e) => setNewUserRole(e.target.value as UserRole)}
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
+                >
+                  <option value="GURU">Peran: GURU</option>
+                  <option value="ADMIN">Peran: ADMIN</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={loadingAudit}
+                  onClick={() => void handleCreateUser()}
+                  className="btn-3d-emerald px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Tambah</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200 max-h-48">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                    <th className="py-2 px-3 font-bold">Username</th>
+                    <th className="py-2 px-3 font-bold">Nama</th>
+                    <th className="py-2 px-3 font-bold">Peran</th>
+                    <th className="py-2 px-3 font-bold">Status</th>
+                    <th className="py-2 px-3 font-bold text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {usersList.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-4 text-center text-slate-500">
+                        Belum ada data pengguna dimuat.
+                      </td>
+                    </tr>
+                  ) : (
+                    usersList.map((u) => (
+                      <tr key={u.userId}>
+                        <td className="py-2 px-3 font-mono-num font-bold">{u.username}</td>
+                        <td className="py-2 px-3">{u.fullName}</td>
+                        <td className="py-2 px-3 font-bold text-sky-700">{u.role}</td>
+                        <td className="py-2 px-3">
+                          <span
+                            className={`font-bold ${
+                              u.status === 'NONAKTIF' ? 'text-rose-600' : 'text-emerald-700'
+                            }`}
+                          >
+                            {u.status || 'AKTIF'}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          {u.status !== 'NONAKTIF' && u.userId !== currentUser?.userId && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeactivateUser(u.userId)}
+                              className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="Nonaktifkan akun"
+                            >
+                              <Power className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* LOG_AKTIVITAS */}
+          <div className="card-3d rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Activity className="w-5 h-5 text-amber-600" />
+                <h2 className="text-base font-bold text-slate-900">
+                  Log Aktivitas Administrasi (LOG_AKTIVITAS)
+                </h2>
+              </div>
+              <span className="text-xs font-mono-num text-slate-500">
+                {logsList.length} entri
+              </span>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-slate-200 max-h-56">
+              <table className="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                    <th className="py-2 px-2.5 font-bold">Waktu</th>
+                    <th className="py-2 px-2.5 font-bold">Pengguna</th>
+                    <th className="py-2 px-2.5 font-bold">Aksi</th>
+                    <th className="py-2 px-2.5 font-bold">Ringkasan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {logsList.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-4 text-center text-slate-500">
+                        Belum ada catatan log aktivitas.
+                      </td>
+                    </tr>
+                  ) : (
+                    logsList.slice(0, 30).map((log) => (
+                      <tr key={log.id}>
+                        <td className="py-1.5 px-2.5 font-mono-num whitespace-nowrap">
+                          {log.timestamp ? log.timestamp.slice(0, 19).replace('T', ' ') : '-'}
+                        </td>
+                        <td className="py-1.5 px-2.5 font-semibold">
+                          {log.username} ({log.role})
+                        </td>
+                        <td className="py-1.5 px-2.5 font-bold text-slate-800">{log.action}</td>
+                        <td className="py-1.5 px-2.5 text-slate-600">{log.summary}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* WhatsApp Gateway */}
           <div className="card-3d rounded-2xl p-5 space-y-4">
             <div className="flex items-center gap-2.5">
               <MessageCircle className="w-5 h-5 text-emerald-600" />
@@ -798,9 +1238,9 @@ export function AdminPanelView({
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold"
                 >
                   <option value="direct_link">Direct WA Link (wa.me Siap Kirim)</option>
-                  <option value="fonnte">Fonnte WhatsApp API</option>
-                  <option value="wablas">Wablas WhatsApp API</option>
-                  <option value="gas_webhook">Google Apps Script / Webhook REST API</option>
+                  <option value="fonnte">Fonnte WhatsApp API (Token Server)</option>
+                  <option value="wablas">Wablas WhatsApp API (Token Server)</option>
+                  <option value="gas_webhook">Webhook REST API</option>
                 </select>
               </div>
               <div className="flex items-end pb-2">
@@ -825,41 +1265,25 @@ export function AdminPanelView({
             </div>
 
             {configDraft.waConfig.mode !== 'direct_link' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    API URL / Webhook Endpoint
-                  </label>
-                  <input
-                    type="text"
-                    value={configDraft.waConfig.apiUrl}
-                    onChange={(e) =>
-                      setConfigDraft({
-                        ...configDraft,
-                        waConfig: { ...configDraft.waConfig, apiUrl: e.target.value },
-                      })
-                    }
-                    placeholder="https://api.fonnte.com/send"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono-num"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    API Token / Secret Key
-                  </label>
-                  <input
-                    type="password"
-                    value={configDraft.waConfig.apiToken}
-                    onChange={(e) =>
-                      setConfigDraft({
-                        ...configDraft,
-                        waConfig: { ...configDraft.waConfig, apiToken: e.target.value },
-                      })
-                    }
-                    placeholder="Token Gateway"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                  />
-                </div>
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  API URL / Webhook Endpoint
+                </label>
+                <input
+                  type="text"
+                  value={configDraft.waConfig.apiUrl}
+                  onChange={(e) =>
+                    setConfigDraft({
+                      ...configDraft,
+                      waConfig: { ...configDraft.waConfig, apiUrl: e.target.value },
+                    })
+                  }
+                  placeholder="https://api.fonnte.com/send"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono-num"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Token gateway WA dikelola aman di server melalui variabel environment <code className="font-mono-num">WA_API_TOKEN</code>.
+                </p>
               </div>
             )}
 
@@ -890,101 +1314,109 @@ export function AdminPanelView({
             )}
           </div>
 
-          {/* Google Apps Script / REST API Sync */}
+          {/* Firebase Cloud Database & Auth Card (Preserved for compatibility) */}
           <div className="card-3d rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <CloudUpload className="w-5 h-5 text-sky-600" />
-                <h2 className="text-base font-bold text-slate-900">
-                  Koneksi Google Apps Script / REST API Database
-                </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <Flame className="w-5 h-5 text-amber-600" />
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Firebase Cloud Firestore (Opsional / Pendamping)
+                  </h2>
+                  <p className="text-[11px] text-slate-500 font-mono-num">
+                    Project ID: {FIREBASE_PROJECT_ID}
+                  </p>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowGasScript((v) => !v)}
-                className="text-xs font-bold text-sky-700 underline cursor-pointer"
+              <span
+                className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
+                  firebaseUser
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                }`}
               >
-                {showGasScript ? 'Sembunyikan Kode GAS' : 'Lihat Kode Google Apps Script'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  URL Web App Google Apps Script / REST API
-                </label>
-                <input
-                  type="url"
-                  value={configDraft.syncConfig.gasUrl}
-                  onChange={(e) =>
-                    setConfigDraft({
-                      ...configDraft,
-                      syncConfig: { ...configDraft.syncConfig, gasUrl: e.target.value },
-                    })
-                  }
-                  placeholder="https://script.google.com/macros/s/.../exec"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono-num"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  API Key / Bearer Token (Opsional)
-                </label>
-                <input
-                  type="password"
-                  value={configDraft.syncConfig.apiKey}
-                  onChange={(e) =>
-                    setConfigDraft({
-                      ...configDraft,
-                      syncConfig: { ...configDraft.syncConfig, apiKey: e.target.value },
-                    })
-                  }
-                  placeholder="Opsional"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-xs text-slate-500">
-                Sinkronisasi terakhir:{' '}
-                <span className="font-mono-num font-semibold">
-                  {configDraft.syncConfig.lastSyncedAt || 'Belum pernah'}
-                </span>
+                {firebaseUser ? 'Tersambung' : 'Opsional'}
               </span>
-              <button
-                type="button"
-                disabled={syncing}
-                onClick={handleSyncGas}
-                className="btn-3d-sapphire px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
-              >
-                <CloudUpload className="w-4 h-4" />
-                <span>{syncing ? 'Menyinkronkan...' : 'Sinkronkan Database Sekarang'}</span>
-              </button>
             </div>
 
-            {showGasScript && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-700">
-                    Tempel di Google Apps Script (Extensions &gt; Apps Script):
-                  </span>
+            {firebaseUser ? (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
+                  <div className="font-bold text-slate-900">
+                    Akun Terhubung: {firebaseUser.displayName || firebaseUser.email}
+                  </div>
+                  <div className="text-slate-600 font-mono-num">
+                    {firebaseUser.email} · Peran:{' '}
+                    {isBootstrapAdminEmail(firebaseUser.email) ? 'Admin Utama' : 'Operator'}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(GOOGLE_APPS_SCRIPT_TEMPLATE);
-                      setNotice({ type: 'ok', text: 'Kode Google Apps Script disalin ke clipboard.' });
+                    disabled={pushingFirebase}
+                    onClick={async () => {
+                      setPushingFirebase(true);
+                      try {
+                        const total = await onPushLocalToFirebase();
+                        setNotice({
+                          type: 'ok',
+                          text: `Berhasil menyinkronkan ${total} entri data ke Firebase Firestore.`,
+                        });
+                      } catch (err) {
+                        setNotice({
+                          type: 'err',
+                          text:
+                            err instanceof Error
+                              ? err.message
+                              : 'Gagal mengunggah data ke Firestore.',
+                        });
+                      } finally {
+                        setPushingFirebase(false);
+                      }
                     }}
-                    className="btn-3d-neutral px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    className="btn-3d-emerald px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Copy className="w-3 h-3" />
-                    <span>Salin Kode</span>
+                    <CloudUpload className="w-4 h-4" />
+                    <span>
+                      {pushingFirebase
+                        ? 'Mengunggah ke Firestore...'
+                        : 'Sinkron ke Firestore'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void onGoogleSignOut()}
+                    className="btn-3d-neutral px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer text-rose-700"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Keluar Google</span>
                   </button>
                 </div>
-                <pre className="bg-slate-900 text-emerald-300 p-3 rounded-xl text-[11px] font-mono-num overflow-x-auto max-h-56">
-                  {GOOGLE_APPS_SCRIPT_TEMPLATE}
-                </pre>
               </div>
+            ) : (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await onGoogleSignIn();
+                    setNotice({
+                      type: 'ok',
+                      text: 'Berhasil terhubung ke Firebase Cloud Firestore.',
+                    });
+                  } catch (err) {
+                    const issue = explainFirebaseAuthError(err);
+                    setNotice({
+                      type: 'err',
+                      text: `${issue.title}: ${issue.message}${issue.actionHint ? ` ${issue.actionHint}` : ''}`,
+                    });
+                  }
+                }}
+                className="btn-3d-sapphire px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Globe className="w-4 h-4" />
+                <span>Hubungkan Google (Firebase Opsional)</span>
+              </button>
             )}
           </div>
 
@@ -993,7 +1425,7 @@ export function AdminPanelView({
             <div className="flex items-center gap-2">
               <DatabaseBackup className="w-5 h-5 text-amber-600" />
               <h2 className="text-base font-bold text-slate-900">
-                Backup & Restore Data Lokal (JSON)
+                Backup & Restore Data (JSON)
               </h2>
             </div>
 
@@ -1030,7 +1462,7 @@ export function AdminPanelView({
                   className="ml-auto px-3 py-2 rounded-xl text-xs font-bold text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset Data Awal</span>
+                  <span>Reset Tampilan</span>
                 </button>
               ) : (
                 <div className="ml-auto flex items-center gap-2">
@@ -1040,7 +1472,7 @@ export function AdminPanelView({
                     onClick={() => {
                       onResetAll();
                       setConfirmReset(false);
-                      setNotice({ type: 'ok', text: 'Data aplikasi dikembalikan ke pengaturan awal.' });
+                      setNotice({ type: 'ok', text: 'State tampilan aplikasi dikembalikan ke awal.' });
                     }}
                     className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer"
                   >

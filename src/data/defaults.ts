@@ -114,10 +114,6 @@ export const DEFAULT_CONFIG: SchoolConfig = {
     gasUrl: '',
     apiKey: '',
   },
-  adminCredentials: {
-    username: 'admin',
-    password: 'admin123',
-  },
 };
 
 export function createInitialSeedData(): AppData {
