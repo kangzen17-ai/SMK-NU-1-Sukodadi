@@ -1,7 +1,19 @@
 {
   "table": "LOG_AKTIVITAS",
-  "updatedAt": "2026-12-16T13:50:09.584Z",
+  "updatedAt": "2026-12-16T13:50:24.613Z",
   "rows": [
+    {
+      "id": "log-1797429021089-7aae02",
+      "timestamp": "2026-12-16T13:50:21.089Z",
+      "userId": "usr-1797428575477",
+      "username": "admin",
+      "role": "ADMIN",
+      "action": "UPDATE_PENGATURAN",
+      "entity": "PENGATURAN",
+      "entityId": "APP_CONFIG",
+      "summary": "Memperbarui pengaturan sistem & jadwal sekolah",
+      "status": "BERHASIL"
+    },
     {
       "id": "log-1797429007289-5f4248",
       "timestamp": "2026-12-16T13:50:07.289Z",
