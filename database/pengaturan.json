@@ -1,6 +1,6 @@
 {
   "table": "PENGATURAN",
-  "updatedAt": "2026-12-16T13:51:26.840Z",
+  "updatedAt": "2026-12-16T22:04:05.005Z",
   "rows": [
     {
       "settingId": "APP_CONFIG",
@@ -93,6 +93,12 @@
       },
       "updatedBy": "admin",
       "updatedAt": "2026-12-16T13:51:26.546Z"
+    },
+    {
+      "settingId": "SECURITY_VERIFIED",
+      "value": true,
+      "updatedBy": "admin",
+      "updatedAt": "2026-12-16T22:04:05.005Z"
     }
   ]
 }
