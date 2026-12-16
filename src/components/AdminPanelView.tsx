@@ -3,15 +3,12 @@ import {
   Activity,
   AlertCircle,
   CheckCircle2,
-  CloudUpload,
   Crosshair,
   Database,
   DatabaseBackup,
   Download,
   ExternalLink,
-  Flame,
   FolderGit2,
-  Globe,
   Loader2,
   Lock,
   LogOut,
@@ -26,7 +23,6 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import { getMajorName } from '../data/defaults';
 import {
   ActivityLog,
@@ -39,11 +35,6 @@ import {
   UserRole,
   WaGatewayMode,
 } from '../types';
-import {
-  explainFirebaseAuthError,
-  FIREBASE_PROJECT_ID,
-  isBootstrapAdminEmail,
-} from '../firebase';
 import { githubApi } from '../services/githubApi';
 import { requestCurrentPosition } from '../utils/geolocation';
 import { exportBackupJson } from '../utils/storage';
@@ -54,10 +45,6 @@ interface AdminPanelViewProps {
   isAdmin: boolean;
   currentUser: AuthUser | null;
   securityVerified: boolean;
-  firebaseUser: User | null;
-  onGoogleSignIn: () => Promise<void>;
-  onGoogleSignOut: () => Promise<void>;
-  onPushLocalToFirebase: () => Promise<number>;
   onRequireAdmin: () => void;
   onUpdateConfig: (cfg: SchoolConfig) => Promise<void> | void;
   onUpdateHomerooms: (homerooms: ClassHomeroom[]) => Promise<void> | void;
@@ -73,10 +60,6 @@ export function AdminPanelView({
   isAdmin,
   currentUser,
   securityVerified,
-  firebaseUser,
-  onGoogleSignIn,
-  onGoogleSignOut,
-  onPushLocalToFirebase,
   onRequireAdmin,
   onUpdateConfig,
   onUpdateHomerooms,
@@ -96,7 +79,6 @@ export function AdminPanelView({
   const [ghStatus, setGhStatus] = useState<GitHubDbStatus | null>(null);
   const [loadingGhStatus, setLoadingGhStatus] = useState(false);
   const [ghActionBusy, setGhActionBusy] = useState(false);
-  const [pushingFirebase, setPushingFirebase] = useState(false);
   const [locatingSchool, setLocatingSchool] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
@@ -1311,112 +1293,6 @@ export function AdminPanelView({
                 <div className="font-bold text-emerald-800 mb-1">Pratinjau Pesan Dinamis:</div>
                 {previewSampleMessage}
               </div>
-            )}
-          </div>
-
-          {/* Firebase Cloud Database & Auth Card (Preserved for compatibility) */}
-          <div className="card-3d rounded-2xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <Flame className="w-5 h-5 text-amber-600" />
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    Firebase Cloud Firestore (Opsional / Pendamping)
-                  </h2>
-                  <p className="text-[11px] text-slate-500 font-mono-num">
-                    Project ID: {FIREBASE_PROJECT_ID}
-                  </p>
-                </div>
-              </div>
-              <span
-                className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
-                  firebaseUser
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-slate-50 border-slate-200 text-slate-700'
-                }`}
-              >
-                {firebaseUser ? 'Tersambung' : 'Opsional'}
-              </span>
-            </div>
-
-            {firebaseUser ? (
-              <div className="space-y-3">
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
-                  <div className="font-bold text-slate-900">
-                    Akun Terhubung: {firebaseUser.displayName || firebaseUser.email}
-                  </div>
-                  <div className="text-slate-600 font-mono-num">
-                    {firebaseUser.email} · Peran:{' '}
-                    {isBootstrapAdminEmail(firebaseUser.email) ? 'Admin Utama' : 'Operator'}
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={pushingFirebase}
-                    onClick={async () => {
-                      setPushingFirebase(true);
-                      try {
-                        const total = await onPushLocalToFirebase();
-                        setNotice({
-                          type: 'ok',
-                          text: `Berhasil menyinkronkan ${total} entri data ke Firebase Firestore.`,
-                        });
-                      } catch (err) {
-                        setNotice({
-                          type: 'err',
-                          text:
-                            err instanceof Error
-                              ? err.message
-                              : 'Gagal mengunggah data ke Firestore.',
-                        });
-                      } finally {
-                        setPushingFirebase(false);
-                      }
-                    }}
-                    className="btn-3d-emerald px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <CloudUpload className="w-4 h-4" />
-                    <span>
-                      {pushingFirebase
-                        ? 'Mengunggah ke Firestore...'
-                        : 'Sinkron ke Firestore'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void onGoogleSignOut()}
-                    className="btn-3d-neutral px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer text-rose-700"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Keluar Google</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await onGoogleSignIn();
-                    setNotice({
-                      type: 'ok',
-                      text: 'Berhasil terhubung ke Firebase Cloud Firestore.',
-                    });
-                  } catch (err) {
-                    const issue = explainFirebaseAuthError(err);
-                    setNotice({
-                      type: 'err',
-                      text: `${issue.title}: ${issue.message}${issue.actionHint ? ` ${issue.actionHint}` : ''}`,
-                    });
-                  }
-                }}
-                className="btn-3d-sapphire px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
-              >
-                <Globe className="w-4 h-4" />
-                <span>Hubungkan Google (Firebase Opsional)</span>
-              </button>
             )}
           </div>
 

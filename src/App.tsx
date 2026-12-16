@@ -1,14 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
-  Cloud,
-  Copy,
   Database,
-  ExternalLink,
-  HelpCircle,
   Loader2,
   Lock,
   RefreshCw,
@@ -19,34 +13,10 @@ import { AdminLoginModal } from './components/AdminLoginModal';
 import { AdminPanelView } from './components/AdminPanelView';
 import { DashboardView } from './components/DashboardView';
 import { FaceScannerView } from './components/FaceScannerView';
-import { FirebaseGuideModal } from './components/FirebaseGuideModal';
 import { MasterImportView } from './components/MasterImportView';
 import { ScheduleView } from './components/ScheduleView';
 import { TopNav } from './components/TopNav';
 import { DEFAULT_CONFIG, DEFAULT_HOMEROOMS } from './data/defaults';
-import {
-  auth,
-  explainFirebaseAuthError,
-  FriendlyAuthIssue,
-  getFirebaseConsoleLinks,
-  isBootstrapAdminEmail,
-  signInWithGoogle,
-  signOutFirebase,
-} from './firebase';
-import {
-  deleteStudentFromFirestore,
-  deleteTeacherFromFirestore,
-  markWaLogSentInFirestore,
-  saveAttendanceToFirestore,
-  saveConfigToFirestore,
-  saveHomeroomToFirestore,
-  saveStudentToFirestore,
-  saveTeacherToFirestore,
-  saveWaLogToFirestore,
-  subscribeFirestoreCollections,
-  syncAllLocalToFirestore,
-  upsertUserProfile,
-} from './services/firestoreSync';
 import { AuthStatusResponse, clearApiAuthToken, githubApi } from './services/githubApi';
 import {
   AppData,
@@ -109,20 +79,7 @@ export default function App() {
     text: string;
   } | null>(null);
 
-  // Optional Firebase Cloud Auth & Real-time Firestore state (compatibility)
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState<boolean>(false);
-  const [firestoreError, setFirestoreError] = useState<Error | null>(null);
-  const [googleConnecting, setGoogleConnecting] = useState<boolean>(false);
-  const [authIssue, setAuthIssue] = useState<FriendlyAuthIssue | null>(null);
-  const [guideModalOpen, setGuideModalOpen] = useState<boolean>(false);
-  const [copiedAuthDomain, setCopiedAuthDomain] = useState<boolean>(false);
-
   const isAdmin = currentUser?.role === 'ADMIN';
-
-  if (firestoreError) {
-    throw firestoreError;
-  }
 
   const refreshAuthStatus = useCallback(async () => {
     setStatusLoading(true);
@@ -206,90 +163,6 @@ export default function App() {
     void refreshAuthStatus();
   }, [refreshAuthStatus]);
 
-  // Optional Firebase auth listener (kept compatible)
-  useEffect(() => {
-    const unsubAuth = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      setAuthReady(true);
-      if (user) {
-        void upsertUserProfile(user).catch((err) => {
-          setFirestoreError(err instanceof Error ? err : new Error(String(err)));
-        });
-      }
-    });
-    return () => unsubAuth();
-  }, []);
-
-  useEffect(() => {
-    if (!authReady || !firebaseUser) return;
-    const unsubFirestore = subscribeFirestoreCollections(firebaseUser, {
-      onConfigMerged: (partial) => {
-        setData((prev) => ({
-          ...prev,
-          config: {
-            ...prev.config,
-            ...partial,
-            locationConfig: partial.locationConfig
-              ? { ...prev.config.locationConfig, ...partial.locationConfig }
-              : prev.config.locationConfig,
-            waConfig: partial.waConfig
-              ? { ...prev.config.waConfig, ...partial.waConfig }
-              : prev.config.waConfig,
-            syncConfig: partial.syncConfig
-              ? { ...prev.config.syncConfig, ...partial.syncConfig }
-              : prev.config.syncConfig,
-          },
-        }));
-      },
-      onHomeroomsSynced: (homerooms) => {
-        setData((prev) => ({ ...prev, homerooms }));
-      },
-      onStudentsSynced: (students) => {
-        setData((prev) => ({ ...prev, students }));
-      },
-      onTeachersSynced: (teachers) => {
-        setData((prev) => ({ ...prev, teachers }));
-      },
-      onAttendanceSynced: (attendance) => {
-        setData((prev) => ({ ...prev, attendance }));
-      },
-      onWaLogsSynced: (waLogs) => {
-        setData((prev) => ({ ...prev, waLogs }));
-      },
-      onError: (err) => {
-        setFirestoreError(err);
-      },
-    });
-
-    return () => unsubFirestore();
-  }, [authReady, firebaseUser]);
-
-  const handleGoogleSignIn = async () => {
-    setAuthIssue(null);
-    setGoogleConnecting(true);
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      setAuthIssue(explainFirebaseAuthError(err));
-      throw err;
-    } finally {
-      setGoogleConnecting(false);
-    }
-  };
-
-  const handleGoogleSignInFromBanner = async () => {
-    try {
-      await handleGoogleSignIn();
-    } catch {
-      // Handled visually in authIssue banner
-    }
-  };
-
-  const handleGoogleSignOut = async () => {
-    await signOutFirebase();
-    setAuthIssue(null);
-  };
-
   const handleSelectTab = (tab: NavTab) => {
     setActiveTab(tab);
     if (tab === 'admin' && !isAdmin) {
@@ -370,16 +243,6 @@ export default function App() {
         type: 'ok',
         text: `Presensi ${record.personName} (${record.status}) tersimpan ke Database GitHub.`,
       });
-      if (firebaseUser) {
-        void saveAttendanceToFirestore(savedRecord, firebaseUser).catch((err) =>
-          setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-        );
-        if (waLog) {
-          void saveWaLogToFirestore(waLog, firebaseUser).catch((err) =>
-            setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-          );
-        }
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyimpan presensi ke Database GitHub.';
       setDbStatusBanner({ type: 'err', text: msg });
@@ -429,11 +292,6 @@ export default function App() {
         type: 'ok',
         text: `Profil ${savedStudent.name} tersimpan ke GitHub (sampel wajah aman di perangkat lokal).`,
       });
-      if (firebaseUser) {
-        void saveStudentToFirestore(savedStudent, firebaseUser).catch((err) =>
-          setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-        );
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyimpan profil murid.';
       setDbStatusBanner({ type: 'err', text: msg });
@@ -482,11 +340,6 @@ export default function App() {
         type: 'ok',
         text: `Profil Guru ${savedTeacher.name} tersimpan ke GitHub (sampel wajah aman di perangkat lokal).`,
       });
-      if (firebaseUser) {
-        void saveTeacherToFirestore(savedTeacher, firebaseUser).catch((err) =>
-          setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-        );
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyimpan profil guru.';
       setDbStatusBanner({ type: 'err', text: msg });
@@ -505,11 +358,6 @@ export default function App() {
     });
     const saved: Student = { ...s, id: res.id || s.id, status: 'AKTIF' };
     setData((prev) => ({ ...prev, students: [saved, ...prev.students] }));
-    if (firebaseUser) {
-      void saveStudentToFirestore(saved, firebaseUser).catch((err) =>
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-      );
-    }
   };
 
   const handleUpdateStudent = async (s: Student) => {
@@ -519,11 +367,6 @@ export default function App() {
       ...prev,
       students: prev.students.map((item) => (item.id === s.id ? s : item)),
     }));
-    if (firebaseUser) {
-      void saveStudentToFirestore(s, firebaseUser).catch((err) =>
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-      );
-    }
   };
 
   const handleDeactivateStudent = async (id: string) => {
@@ -532,11 +375,6 @@ export default function App() {
       ...prev,
       students: prev.students.map((s) => (s.id === id ? { ...s, status: 'NONAKTIF' } : s)),
     }));
-    if (firebaseUser) {
-      void deleteStudentFromFirestore(id).catch((err) =>
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-      );
-    }
   };
 
   const handleReactivateStudent = async (id: string) => {
@@ -564,11 +402,6 @@ export default function App() {
     });
     const saved: Teacher = { ...t, id: res.id || t.id, status: 'AKTIF' };
     setData((prev) => ({ ...prev, teachers: [saved, ...prev.teachers] }));
-    if (firebaseUser) {
-      void saveTeacherToFirestore(saved, firebaseUser).catch((err) =>
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-      );
-    }
   };
 
   const handleUpdateTeacher = async (teacher: Teacher) => {
@@ -578,11 +411,6 @@ export default function App() {
       ...prev,
       teachers: prev.teachers.map((t) => (t.id === teacher.id ? teacher : t)),
     }));
-    if (firebaseUser) {
-      void saveTeacherToFirestore(teacher, firebaseUser).catch((err) =>
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-      );
-    }
   };
 
   const handleDeactivateTeacher = async (id: string) => {
@@ -591,11 +419,6 @@ export default function App() {
       ...prev,
       teachers: prev.teachers.map((t) => (t.id === id ? { ...t, status: 'NONAKTIF' } : t)),
     }));
-    if (firebaseUser) {
-      void deleteTeacherFromFirestore(id).catch((err) =>
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-      );
-    }
   };
 
   const handleReactivateTeacher = async (id: string) => {
@@ -622,24 +445,11 @@ export default function App() {
     );
     await githubApi.saveClasses(nextHomerooms);
     setData((prev) => ({ ...prev, homerooms: nextHomerooms }));
-    const updated = nextHomerooms.find((h) => h.classKey === classKey);
-    if (firebaseUser && updated) {
-      void saveHomeroomToFirestore(updated, firebaseUser).catch((err) =>
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-      );
-    }
   };
 
   const handleUpdateHomerooms = async (homerooms: ClassHomeroom[]) => {
     await githubApi.saveClasses(homerooms);
     setData((prev) => ({ ...prev, homerooms }));
-    if (firebaseUser) {
-      homerooms.forEach((hr) => {
-        void saveHomeroomToFirestore(hr, firebaseUser).catch((err) =>
-          setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-        );
-      });
-    }
   };
 
   const handleMarkWaSent = (logId: string) => {
@@ -649,11 +459,6 @@ export default function App() {
         l.id === logId ? { ...l, status: 'Terkirim' } : l
       ),
     }));
-    if (firebaseUser) {
-      void markWaLogSentInFirestore(logId).catch((err) =>
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-      );
-    }
   };
 
   const handleUpdateConfig = async (cfg: SchoolConfig) => {
@@ -663,11 +468,6 @@ export default function App() {
     }
     await githubApi.saveSettings(cfg);
     setData((prev) => ({ ...prev, config: cfg }));
-    if (firebaseUser) {
-      void saveConfigToFirestore(cfg, firebaseUser).catch((err) =>
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-      );
-    }
   };
 
   return (
@@ -718,21 +518,6 @@ export default function App() {
                 <RefreshCw className={`w-3.5 h-3.5 ${dataLoading ? 'animate-spin' : ''}`} />
                 <span>{dataLoading ? 'Memuat...' : 'Sinkronkan Ulang'}</span>
               </button>
-              {firebaseUser ? (
-                <span className="text-[11px] text-emerald-700 inline-flex items-center gap-1">
-                  <Cloud className="w-3.5 h-3.5" />
-                  <span>{firebaseUser.email}</span>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setGuideModalOpen(true)}
-                  className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <HelpCircle className="w-3.5 h-3.5" />
-                  <span>Firebase Opsional</span>
-                </button>
-              )}
             </div>
           </div>
         ) : (
@@ -800,78 +585,6 @@ export default function App() {
           </div>
         )}
 
-        {authIssue && !firebaseUser && (
-          <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs text-amber-950 space-y-2">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <div className="font-extrabold text-amber-950">
-                    {authIssue.title} ({authIssue.code})
-                  </div>
-                  <p>{authIssue.message}</p>
-                  {authIssue.actionHint && (
-                    <p className="font-semibold text-amber-900">{authIssue.actionHint}</p>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAuthIssue(null)}
-                className="text-xs font-bold underline shrink-0 cursor-pointer"
-              >
-                Tutup
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              {authIssue.domainToAuthorize && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(authIssue.domainToAuthorize || '');
-                      setCopiedAuthDomain(true);
-                      setTimeout(() => setCopiedAuthDomain(false), 2500);
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  className="btn-3d-emerald px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  {copiedAuthDomain ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {copiedAuthDomain
-                      ? 'Domain Tersalin!'
-                      : `Salin Domain (${authIssue.domainToAuthorize})`}
-                  </span>
-                </button>
-              )}
-              <a
-                href={getFirebaseConsoleLinks().authDomains}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-3d-neutral px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <span>Buka Authorized Domains</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <a
-                href={getFirebaseConsoleLinks().authProviders}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-3d-neutral px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <span>Aktifkan Google Sign-In</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
-          </div>
-        )}
       </div>
 
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-5">
@@ -945,18 +658,6 @@ export default function App() {
             isAdmin={isAdmin}
             currentUser={currentUser}
             securityVerified={securityVerified}
-            firebaseUser={firebaseUser}
-            onGoogleSignIn={handleGoogleSignIn}
-            onGoogleSignOut={handleGoogleSignOut}
-            onPushLocalToFirebase={async () => {
-              if (!firebaseUser) {
-                throw new Error('Silakan login akun Google terlebih dahulu.');
-              }
-              if (!isBootstrapAdminEmail(firebaseUser.email)) {
-                throw new Error('Hanya email admin Firebase yang dapat menyinkronkan data sekolah.');
-              }
-              return syncAllLocalToFirestore(data, firebaseUser);
-            }}
             onRequireAdmin={() => setLoginModalOpen(true)}
             onUpdateConfig={handleUpdateConfig}
             onUpdateHomerooms={handleUpdateHomerooms}
@@ -965,11 +666,6 @@ export default function App() {
             onSecurityVerified={() => setSecurityVerified(true)}
             onRestoreBackup={(restored) => {
               setData(restored);
-              if (firebaseUser) {
-                void syncAllLocalToFirestore(restored, firebaseUser).catch((err) =>
-                  setFirestoreError(err instanceof Error ? err : new Error(String(err)))
-                );
-              }
             }}
             onResetAll={() => setData(resetAppData())}
           />
@@ -994,13 +690,6 @@ export default function App() {
         onRefreshAuthStatus={refreshAuthStatus}
         onLogin={handleBackendLogin}
         onBootstrapAdmin={handleBootstrapAdmin}
-        onGoogleSignIn={handleGoogleSignIn}
-      />
-
-      <FirebaseGuideModal
-        isOpen={guideModalOpen}
-        onClose={() => setGuideModalOpen(false)}
-        onRetryGoogleSignIn={handleGoogleSignInFromBanner}
       />
     </div>
   );

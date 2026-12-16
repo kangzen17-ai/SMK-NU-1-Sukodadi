@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   Database,
   FolderGit2,
-  Globe,
   Loader2,
   Lock,
   PlusCircle,
@@ -12,7 +11,6 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { explainFirebaseAuthError } from '../firebase';
 import { AuthStatusResponse, githubApi } from '../services/githubApi';
 import { GitHubRepoSummary } from '../types';
 
@@ -27,7 +25,6 @@ interface AdminLoginModalProps {
     fullName: string;
     password: string;
   }) => Promise<{ ok: boolean; message?: string }>;
-  onGoogleSignIn: () => Promise<void>;
 }
 
 export function AdminLoginModal({
@@ -37,7 +34,6 @@ export function AdminLoginModal({
   onRefreshAuthStatus,
   onLogin,
   onBootstrapAdmin,
-  onGoogleSignIn,
 }: AdminLoginModalProps) {
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
@@ -45,7 +41,6 @@ export function AdminLoginModal({
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
 
   // GitHub OAuth & Repo Setup state
   const [oauthBusy, setOauthBusy] = useState(false);
@@ -202,20 +197,6 @@ export function AdminLoginModal({
       setError(err instanceof Error ? err.message : 'Gagal menghubungi server autentikasi.');
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleGoogleClick = async () => {
-    setError('');
-    setGoogleLoading(true);
-    try {
-      await onGoogleSignIn();
-      onClose();
-    } catch (err) {
-      const issue = explainFirebaseAuthError(err);
-      setError(`${issue.title}: ${issue.message}${issue.actionHint ? ` (${issue.actionHint})` : ''}`);
-    } finally {
-      setGoogleLoading(false);
     }
   };
 
@@ -550,28 +531,6 @@ export function AdminLoginModal({
             {error}
           </div>
         )}
-
-        <div className="relative flex items-center">
-          <div className="flex-grow border-t border-slate-200" />
-          <span className="px-3 text-[11px] font-semibold text-slate-400">
-            atau Firebase Cloud Opsional
-          </span>
-          <div className="flex-grow border-t border-slate-200" />
-        </div>
-
-        <button
-          type="button"
-          disabled={googleLoading}
-          onClick={() => void handleGoogleClick()}
-          className="btn-3d-sapphire w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <Globe className="w-4 h-4" />
-          <span>
-            {googleLoading
-              ? 'Menghubungkan ke Google...'
-              : 'Masuk dengan Google (Firebase Opsional)'}
-          </span>
-        </button>
       </div>
     </div>
   );
