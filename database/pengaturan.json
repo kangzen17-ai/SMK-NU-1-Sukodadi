@@ -1,5 +1,98 @@
 {
   "table": "PENGATURAN",
-  "updatedAt": "2026-12-16T13:42:24.563Z",
-  "rows": []
+  "updatedAt": "2026-12-16T13:50:19.921Z",
+  "rows": [
+    {
+      "settingId": "APP_CONFIG",
+      "config": {
+        "schoolName": "SMK NU 1 SUKODADI",
+        "schoolAddress": "Jl. Panglima Sudirman No. 45, Sukodadi, Lamongan, Jawa Timur",
+        "principalName": "Khoerusalam, SE.,MM.",
+        "developerName": "Zeni Isfranto, SE.,M.Pd.,Gr.",
+        "academicYear": "2026/2027",
+        "semester": "Ganjil",
+        "entryTimeLimit": "07:00",
+        "exitTimeLimit": "14:00",
+        "activeDays": [
+          "Senin",
+          "Selasa",
+          "Rabu",
+          "Kamis",
+          "Jumat",
+          "Sabtu"
+        ],
+        "periodSlots": [
+          {
+            "period": 1,
+            "label": "Jam ke-1",
+            "startTime": "07:00",
+            "endTime": "07:45"
+          },
+          {
+            "period": 2,
+            "label": "Jam ke-2",
+            "startTime": "07:45",
+            "endTime": "08:30"
+          },
+          {
+            "period": 3,
+            "label": "Jam ke-3",
+            "startTime": "08:30",
+            "endTime": "09:15"
+          },
+          {
+            "period": 4,
+            "label": "Jam ke-4",
+            "startTime": "09:30",
+            "endTime": "10:15"
+          },
+          {
+            "period": 5,
+            "label": "Jam ke-5",
+            "startTime": "10:15",
+            "endTime": "11:00"
+          },
+          {
+            "period": 6,
+            "label": "Jam ke-6",
+            "startTime": "11:00",
+            "endTime": "11:45"
+          },
+          {
+            "period": 7,
+            "label": "Jam ke-7",
+            "startTime": "12:30",
+            "endTime": "13:15"
+          },
+          {
+            "period": 8,
+            "label": "Jam ke-8",
+            "startTime": "13:15",
+            "endTime": "14:00"
+          }
+        ],
+        "adminOverrideSchedule": true,
+        "faceMatchThreshold": 72,
+        "locationConfig": {
+          "enabled": true,
+          "schoolLat": -7.0958,
+          "schoolLng": 112.3133,
+          "radiusMeters": 100,
+          "maxAccuracyMeters": 150,
+          "requireSchoolPin": false,
+          "schoolPin": "1945",
+          "allowAdminBypass": true
+        },
+        "waConfig": {
+          "mode": "direct_link",
+          "apiToken": "",
+          "apiUrl": "",
+          "autoSend": true,
+          "template": "Assalamu'alaikum Wr. Wb.\nYth. Bapak/Ibu Wali Murid dari *{nama}* ({nis}).\n\nKami informasikan presensi putra/putri Anda di *{sekolah}*:\n- Kelas: {kelas} ({komli})\n- Wali Kelas: {wali_kelas}\n- Jenis Presensi: {jenis}\n- Tanggal & Jam: {tanggal}, {waktu} WIB\n- Status: *{status}*\n\nTerima kasih atas perhatian Bapak/Ibu.\nWassalamu'alaikum Wr. Wb."
+        }
+      },
+      "updatedBy": "admin",
+      "updatedAt": "2026-12-16T13:50:19.629Z"
+    }
+  ]
 }
