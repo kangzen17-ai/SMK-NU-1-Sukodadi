@@ -1,7 +1,19 @@
 {
   "table": "LOG_AKTIVITAS",
-  "updatedAt": "2026-12-16T13:52:35.225Z",
+  "updatedAt": "2026-12-16T22:03:21.686Z",
   "rows": [
+    {
+      "id": "log-1797458601361-e3c7c4",
+      "timestamp": "2026-12-16T22:03:21.361Z",
+      "userId": "usr-1797428575477",
+      "username": "admin",
+      "role": "ADMIN",
+      "action": "LOGIN",
+      "entity": "USERS",
+      "entityId": "usr-1797428575477",
+      "summary": "Login berhasil sebagai ADMIN",
+      "status": "BERHASIL"
+    },
     {
       "id": "log-1797429153267-12ccc8",
       "timestamp": "2026-12-16T13:52:33.267Z",
