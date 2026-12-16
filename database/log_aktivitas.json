@@ -1,7 +1,19 @@
 {
   "table": "LOG_AKTIVITAS",
-  "updatedAt": "2026-12-16T13:42:27.361Z",
+  "updatedAt": "2026-12-16T13:42:57.181Z",
   "rows": [
+    {
+      "id": "log-1797428576936-7d6809",
+      "timestamp": "2026-12-16T13:42:56.936Z",
+      "userId": "usr-1797428575477",
+      "username": "admin",
+      "role": "ADMIN",
+      "action": "BOOTSTRAP_ADMIN",
+      "entity": "USERS",
+      "entityId": "usr-1797428575477",
+      "summary": "Inisialisasi akun Admin pertama (admin) di database GitHub",
+      "status": "BERHASIL"
+    },
     {
       "id": "log-init-1797428547361",
       "timestamp": "2026-12-16T13:42:27.361Z",
