@@ -1,0 +1,18 @@
+{
+  "table": "LOG_AKTIVITAS",
+  "updatedAt": "2026-12-16T13:42:27.361Z",
+  "rows": [
+    {
+      "id": "log-init-1797428547361",
+      "timestamp": "2026-12-16T13:42:27.361Z",
+      "userId": "SYSTEM",
+      "username": "kangzen17-ai",
+      "role": "ADMIN",
+      "action": "INIT_GITHUB_DB",
+      "entity": "REPOSITORY",
+      "entityId": "kangzen17-ai/SMK-NU-1-Sukodadi",
+      "summary": "Inisialisasi otomatis 7 tabel database JSON di GitHub",
+      "status": "BERHASIL"
+    }
+  ]
+}
