@@ -1,0 +1,90 @@
+{
+  "table": "KELAS",
+  "updatedAt": "2026-12-16T13:42:26.018Z",
+  "rows": [
+    {
+      "classKey": "AK-X",
+      "major": "AK",
+      "grade": "X",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "AK-XI",
+      "major": "AK",
+      "grade": "XI",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "AK-XII",
+      "major": "AK",
+      "grade": "XII",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "MP-X",
+      "major": "MP",
+      "grade": "X",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "MP-XI",
+      "major": "MP",
+      "grade": "XI",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "MP-XII",
+      "major": "MP",
+      "grade": "XII",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "TEI-X",
+      "major": "TEI",
+      "grade": "X",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "TEI-XI",
+      "major": "TEI",
+      "grade": "XI",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "TEI-XII",
+      "major": "TEI",
+      "grade": "XII",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "TSM-X",
+      "major": "TSM",
+      "grade": "X",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "TSM-XI",
+      "major": "TSM",
+      "grade": "XI",
+      "waliKelas": "",
+      "status": "AKTIF"
+    },
+    {
+      "classKey": "TSM-XII",
+      "major": "TSM",
+      "grade": "XII",
+      "waliKelas": "",
+      "status": "AKTIF"
+    }
+  ]
+}
