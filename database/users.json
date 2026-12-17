@@ -1,6 +1,6 @@
 {
   "table": "USERS",
-  "updatedAt": "2026-12-16T22:39:33.465Z",
+  "updatedAt": "2026-12-17T02:46:51.961Z",
   "rows": [
     {
       "userId": "usr-1797428575477",
@@ -9,7 +9,7 @@
       "passwordHash": "scrypt$0a1bc2f1b8b8079324642e03e0cad7d0$a44246ce4961b31021fceae41991990494b33124b06855e23bbcbab04ba7d61a0f76d02b96904e8e41c9e7403e22fbb990275dbc58032fc59aa3c232aec8963d",
       "role": "ADMIN",
       "status": "AKTIF",
-      "lastLogin": "2026-12-16T22:39:33.465Z",
+      "lastLogin": "2026-12-17T02:46:51.961Z",
       "createdAt": "2026-12-16T13:42:55.539Z"
     }
   ]
