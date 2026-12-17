@@ -1,5 +1,29 @@
 {
   "table": "ABSENSI",
-  "updatedAt": "2026-12-16T13:42:23.240Z",
-  "rows": []
+  "updatedAt": "2026-12-17T02:50:52.739Z",
+  "rows": [
+    {
+      "id": "att-1797475853033-djj0",
+      "personId": "tch-1797475834911",
+      "personType": "teacher",
+      "personName": "kmok",
+      "identifier": "959",
+      "subject": "ko",
+      "date": "2026-12-17",
+      "time": "09:50:53",
+      "timestamp": 1797475853033,
+      "scanType": "Masuk",
+      "status": "Terlambat",
+      "confidence": 99.1,
+      "livenessPassed": true,
+      "periodNumber": 4,
+      "scheduleCompliance": "Override Admin",
+      "notes": "Diizinkan melalui Override Admin",
+      "waStatus": "Gagal",
+      "locationVerified": false,
+      "locationDistanceMeters": 1287,
+      "locationAccuracyMeters": 102,
+      "createdBy": "admin"
+    }
+  ]
 }
