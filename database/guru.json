@@ -1,5 +1,32 @@
 {
   "table": "GURU",
-  "updatedAt": "2026-12-16T13:42:21.901Z",
-  "rows": []
+  "updatedAt": "2026-12-17T02:50:34.612Z",
+  "rows": [
+    {
+      "id": "tch-1797475834911",
+      "nuptk": "959",
+      "name": "kmok",
+      "subject": "ko",
+      "phone": "3564",
+      "teachingDays": [
+        "Senin",
+        "Selasa",
+        "Rabu",
+        "Kamis",
+        "Jumat"
+      ],
+      "teachingHours": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "scheduleEntries": [],
+      "biometricEnrolled": true,
+      "biometricSampleCount": 3,
+      "status": "AKTIF",
+      "createdAt": "2026-12-17",
+      "updatedAt": "2026-12-17T02:50:34.302Z"
+    }
+  ]
 }
