@@ -1,7 +1,19 @@
 {
   "table": "LOG_AKTIVITAS",
-  "updatedAt": "2026-12-17T02:50:35.914Z",
+  "updatedAt": "2026-12-17T02:50:54.046Z",
   "rows": [
+    {
+      "id": "log-1797475853745-088fc7",
+      "timestamp": "2026-12-17T02:50:53.745Z",
+      "userId": "usr-1797428575477",
+      "username": "admin",
+      "role": "ADMIN",
+      "action": "CATAT_ABSENSI",
+      "entity": "ABSENSI",
+      "entityId": "att-1797475853033-djj0",
+      "summary": "kmok (Masuk) -> Terlambat",
+      "status": "BERHASIL"
+    },
     {
       "id": "log-1797475835636-506642",
       "timestamp": "2026-12-17T02:50:35.636Z",
