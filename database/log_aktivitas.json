@@ -1,7 +1,19 @@
 {
   "table": "LOG_AKTIVITAS",
-  "updatedAt": "2026-12-17T02:46:53.876Z",
+  "updatedAt": "2026-12-17T02:50:35.914Z",
   "rows": [
+    {
+      "id": "log-1797475835636-506642",
+      "timestamp": "2026-12-17T02:50:35.636Z",
+      "userId": "usr-1797428575477",
+      "username": "admin",
+      "role": "ADMIN",
+      "action": "CREATE_GURU",
+      "entity": "GURU",
+      "entityId": "tch-1797475834911",
+      "summary": "Menambah guru kmok",
+      "status": "BERHASIL"
+    },
     {
       "id": "log-1797475611678-c8e8ab",
       "timestamp": "2026-12-17T02:46:51.678Z",
