@@ -1,7 +1,19 @@
 {
   "table": "LOG_AKTIVITAS",
-  "updatedAt": "2026-12-19T06:11:54.945Z",
+  "updatedAt": "2026-12-19T06:17:07.393Z",
   "rows": [
+    {
+      "id": "log-1797661027109-002651",
+      "timestamp": "2026-12-19T06:17:07.109Z",
+      "userId": "usr-1797428575477",
+      "username": "admin",
+      "role": "ADMIN",
+      "action": "LOGOUT",
+      "entity": "USERS",
+      "entityId": "usr-1797428575477",
+      "summary": "Pengguna keluar dari sesi",
+      "status": "BERHASIL"
+    },
     {
       "id": "log-1797660714633-a06764",
       "timestamp": "2026-12-19T06:11:54.633Z",
