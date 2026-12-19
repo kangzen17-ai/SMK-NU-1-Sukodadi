@@ -1,7 +1,19 @@
 {
   "table": "LOG_AKTIVITAS",
-  "updatedAt": "2026-12-19T06:10:23.625Z",
+  "updatedAt": "2026-12-19T06:10:33.750Z",
   "rows": [
+    {
+      "id": "log-1797660633433-96e149",
+      "timestamp": "2026-12-19T06:10:33.433Z",
+      "userId": "usr-1797428575477",
+      "username": "admin",
+      "role": "ADMIN",
+      "action": "CATAT_ABSENSI",
+      "entity": "ABSENSI",
+      "entityId": "att-1797660632027-7d2u",
+      "summary": "Taufiq (Masuk) -> Terlambat",
+      "status": "BERHASIL"
+    },
     {
       "id": "log-1797660623312-1d0508",
       "timestamp": "2026-12-19T06:10:23.312Z",
