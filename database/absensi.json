@@ -1,7 +1,30 @@
 {
   "table": "ABSENSI",
-  "updatedAt": "2026-12-19T06:10:03.647Z",
+  "updatedAt": "2026-12-19T06:10:12.168Z",
   "rows": [
+    {
+      "id": "att-1797660611770-9wsc",
+      "personId": "tch-1797660576585",
+      "personType": "teacher",
+      "personName": "Taufiq",
+      "identifier": "12345",
+      "subject": "DD TEI",
+      "date": "2026-12-19",
+      "time": "13:10:11",
+      "timestamp": 1797660611770,
+      "scanType": "Masuk",
+      "status": "Terlambat",
+      "confidence": 94.6,
+      "livenessPassed": true,
+      "periodNumber": 7,
+      "scheduleCompliance": "Override Admin",
+      "notes": "Diizinkan melalui Override Admin",
+      "waStatus": "Link Siap Kirim",
+      "locationVerified": false,
+      "locationDistanceMeters": 1291,
+      "locationAccuracyMeters": 40,
+      "createdBy": "admin"
+    },
     {
       "id": "att-1797660601601-d5wo",
       "personId": "tch-1797660576585",
