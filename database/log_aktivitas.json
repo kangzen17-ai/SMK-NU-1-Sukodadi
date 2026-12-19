@@ -1,7 +1,19 @@
 {
   "table": "LOG_AKTIVITAS",
-  "updatedAt": "2026-12-17T02:51:04.204Z",
+  "updatedAt": "2026-12-19T06:01:51.699Z",
   "rows": [
+    {
+      "id": "log-1797660111411-21d068",
+      "timestamp": "2026-12-19T06:01:51.411Z",
+      "userId": "usr-1797428575477",
+      "username": "admin",
+      "role": "ADMIN",
+      "action": "LOGIN_GAGAL",
+      "entity": "USERS",
+      "entityId": "usr-1797428575477",
+      "summary": "Password tidak sesuai",
+      "status": "DITOLAK"
+    },
     {
       "id": "log-1797475863919-7889d5",
       "timestamp": "2026-12-17T02:51:03.919Z",
